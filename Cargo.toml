@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["Format", "Map Loader"]
+
+[profile.release]
+strip = true
+opt-level = 2

@@ -1,0 +1,38 @@
+use anyhow::{ensure, Context, Result};
+use std::io::{self, Write};
+
+fn run() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let dll = exe
+        .parent()
+        .context("No Win64 directory")?
+        .join("lutt_loader.dll");
+    let mut output = vec![0u8; 8 * 1024 * 1024];
+    // Resolve this install's sibling DLL. Do not search PATH for the verifier.
+    let n = unsafe {
+        let lib = libloading::Library::new(dll)?;
+        let read: libloading::Symbol<unsafe extern "C" fn(*mut u8, usize) -> i32> =
+            lib.get(b"lutt_read_active\0")?;
+        read(output.as_mut_ptr(), output.len())
+    };
+    ensure!(
+        n != 0 && n.unsigned_abs() as usize <= output.len(),
+        "Invalid DLL response"
+    );
+    if n < 0 {
+        anyhow::bail!(
+            "{}",
+            String::from_utf8_lossy(&output[..(-n) as usize])
+                .trim_start_matches("ERROR ")
+                .trim_end()
+        )
+    }
+    io::stdout().write_all(&output[..n as usize])?;
+    Ok(())
+}
+fn main() {
+    if let Err(e) = run() {
+        println!("ERROR {e:#}");
+        std::process::exit(1)
+    }
+}
