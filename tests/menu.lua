@@ -34,17 +34,19 @@ Key={}
 function RegisterKeyBind(k,f)keys[k]=f end
 function LoopAsync(_,f)cb=f end
 function ExecuteInGameThread(f)f()end
-local removed,opened=0,0
+local removed,opened,played=0,0,nil
 io.popen=function(command)
     local rows={}
     if command:match(" list$") then
         for i=1,6-removed do rows[i]=string.rep(tostring(i),64).." Suburb02 World 3 Layout "..i end
         rows[#rows+1]="END"
     else
-        if command:match(" trash ") then removed=removed+1
+        if command:match(" play ") then played=command:match(" play (%x+)$")
+        elseif command:match(" trash ") then removed=removed+1
         elseif command:match(" show ") then opened=opened+1
         else error(command) end
-        rows[1]="OK"
+        if command:match(" play ") then rows[1]="RUN 123" end
+        rows[#rows+1]="OK"
     end
     return {lines=function()return function()return table.remove(rows,1) end end,close=function()return true end}
 end
@@ -52,7 +54,11 @@ dofile("Map Loader/Mods/LuttMaps/Scripts/main.lua")
 cb()
 local function click(name)hover=name;keys[1]();cb()end
 click("Custom Levels");assert(native.vis==2)
-click("Next");click("Show in folder");assert(opened==1)
+io.open=function(file)
+    assert(file:match("session.txt$"))
+    return {read=function()return "123 ready" end,close=function()end}
+end
+click("Next");click("Play");for _=1,10 do cb() end;assert(played==string.rep("6",64));click("Show in folder");assert(opened==1)
 click("Delete");click("Cancel");assert(removed==0)
 click("Delete");click("Delete map");assert(removed==1)
 keys[27]();cb();assert(native.vis==0)

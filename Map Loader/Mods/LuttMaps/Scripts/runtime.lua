@@ -28,14 +28,17 @@ local function decode(pipe)
     assert(not pipe:read("*l"),"Trailing data")
     return {preset=preset,anchor=anchor,level=level,sky=sky,rows=rows}
 end
-local function readMap()
+local function readMap(id)
+    assert(#id==64 and id:match("^%x+$"))
     local source=debug.getinfo(1,"S").source:gsub("^@",""):gsub("\\","/")
     local root=source:match("^(%a:/.*)/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
     local command=[[.\lutt-bridge.exe]]
     if root then
         assert(root:lower():match("/win64$") and not root:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
-        command='""'..root:gsub("/","\\")..'\\lutt-bridge.exe""'
+        command='"'..root:gsub("/","\\")..'\\lutt-bridge.exe"'
     end
+    command=command.." plan "..id
+    if root then command='"'..command..'"' end
     local pipe=assert(io.popen(command,"r"))
     local ok,plan=pcall(decode,pipe)
     local closed=pipe:close()
@@ -43,9 +46,7 @@ local function readMap()
     assert(closed,"Map reader failed")
     return plan
 end
-local ok,plan=pcall(readMap)
-if not ok then log(plan) return end
-log("Loaded "..#plan.rows.." changes for "..plan.level)
+local plan
 local function attempt(fn,...)
     local done,err=pcall(fn,...)
     if not done then log(err) end
@@ -141,10 +142,15 @@ local function apply(world,level,base,a)
     actor:SetActorEnableCollision(a[10]==1)
     actor:SetActorHiddenInGame(a[11]==1)
 end
-local function findLevel()
+local function findLevel(world)
     if plan.level=="Current" then return "" end
     local path="/Game/Levels/"..plan.level.."."..plan.level..":PersistentLevel"
-    if valid(StaticFindObject(path)) then return path end
+    local found=StaticFindObject(path)
+    if valid(found) then
+        local ok,owner=pcall(function()return found:GetWorld()end)
+        if ok and valid(owner) and owner:GetAddress()~=world:GetAddress() then return end
+        return path
+    end
     return nil
 end
 local lastWorld,base,nextEdit,level,failed,landable
@@ -156,7 +162,7 @@ local function tick()
     if not valid(world) then return end
     local id=world:GetAddress()
     if id~=lastWorld then
-        level=findLevel()
+        level=findLevel(world)
         if not level then return end
         base={X=0,Y=0,Z=0}
         if plan.anchor~="World" then
@@ -188,11 +194,13 @@ local function tick()
         end
     end
 end
-local queued=false
-LoopAsync(250,function()
-    if not queued then
-        queued=true
-        ExecuteInGameThread(function()attempt(tick);queued=false end)
-    end
-    return false
-end)
+return {
+    load=function(id)
+        plan=readMap(id)
+        lastWorld=nil
+        log("Loaded "..#plan.rows.." changes for "..plan.level)
+        return plan.level,plan.anchor
+    end,
+    update=tick,
+    loaded=function() return lastWorld~=nil and nextEdit>#plan.rows end
+}

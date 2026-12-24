@@ -1,0 +1,180 @@
+-- Runs only in the separate game. Never replace, copy or remove save files.
+local helpers=require("UEHelpers")
+local runtime=require("runtime")
+local continueEvent="BndEvt__W_MainMenu_UI_LUTT_Button_Generic_3_K2Node_ComponentBoundEvent_2_CommonButtonBaseClicked__DelegateSignature"
+-- FastTravel expects a map location ID, not the cooked ULevel name.
+local locations={
+    Tutorial_Home="TutHome",Tutorial_Home_Cave="TutHome",Home_Int="TutHome",
+    Suburb01Edit="Suburb01",Suburb01="Suburb01",Suburb02="Suburb02",Suburb03="Suburb03",
+    Suburb04B="Suburb04",Suburb05="Suburb05",Suburb06="Suburb06",
+    Apartment01="Apartment",Downtown01B="Downtown",Hospital_RadioStation="HospitalRadio",
+    Library="LibraryPostOffice",Market02="Market02",Midtown01="Midtown",
+    Park="Park01",Park02="Park02",Park03="Park03",PublicBuildings01="Public",
+    School="School",Tower="Tower",TrainStation="TrainStation"
+}
+local function valid(o)return o and o:IsValid()end
+local function visible(class)
+    local all=FindAllOf(class) or {}
+    for i=#all,1,-1 do
+        local w=all[i]
+        if valid(w) and not w:GetFName():ToString():match("^Default__") and w:IsVisible() then
+            local ok,active=pcall(function()return w:IsActivated()end)
+            if not ok or active~=false then return w end
+        end
+    end
+end
+local function normalize(p)
+    return p:gsub("\\","/"):gsub("/+$",""):lower()
+end
+local function assertProfile(id)
+    local expected=normalize(assert(os.getenv("LUTT_CUSTOM_DIR")))
+    assert(expected:sub(-#id-15)=="/maps/profiles/"..id,"Invalid custom folder")
+    local saved=helpers.GetKismetSystemLibrary():GetProjectSavedDirectory()
+    local actual=normalize(type(saved)=="string" and saved or saved:ToString())
+    assert(actual==expected.."/saved","Unreal did not select the private save directory")
+end
+local function button(pause)
+    local tree=pause.WidgetTree
+    local root=tree.RootWidget
+    local function new(kind)return StaticConstructObject(StaticFindObject("/Script/UMG."..kind),tree)end
+    local b,t=new("Border"),new("TextBlock")
+    t:SetText(FText("Return to Menu"))
+    local font=t.Font
+    font.Size=20
+    t:SetVisibility(3)
+    t:SetColorAndOpacity({SpecifiedColor={R=.01,G=.025,B=.055,A=1},ColorUseRule=0})
+    b:SetPadding({Left=22,Top=14,Right=22,Bottom=14})
+    b:SetContent(t)
+    b:SetVisibility(0)
+    local slot=root:AddChild(b)
+    if root:IsA(StaticFindObject("/Script/UMG.CanvasPanel")) then
+        local a={X=1,Y=0}
+        slot:SetAnchors({Minimum=a,Maximum=a})
+        slot:SetAutoSize(true)
+        slot:SetAlignment(a)
+        slot:SetPosition({X=-38,Y=36})
+        slot:SetZOrder(7200)
+    else
+        slot:SetHorizontalAlignment(3)
+        slot:SetVerticalAlignment(1)
+        slot:SetPadding({Left=0,Top=36,Right=38,Bottom=0})
+    end
+    return b
+end
+local function start(id)
+    -- The DLL plan is available only after the bridge validates the inherited
+    -- low-integrity token and independently reconstructs this exact profile.
+    local level,anchor=runtime.load(id)
+    local destination=locations[level]
+    local run=os.getenv("LUTT_CUSTOM_RUN")
+    local last
+    local function report(state)
+        if state==last or not run then return end
+        local f=io.open(os.getenv("LUTT_CUSTOM_DIR").."/session.txt","w")
+        if f then f:write(run.." "..state);f:close();last=state end
+    end
+    local queued,click,leave,closed,started,entered,travelled=false
+    local host,back
+    local ticks,ready=0,0
+    local saving
+    local function quit()
+        local pc=helpers.GetPlayerController()
+        if not valid(pc) then leave=true;return end
+        helpers.GetKismetSystemLibrary():QuitGame(pc,pc,0,false)
+        if last~="failed" and last~="blocked" then report("done") end
+        closed=true
+    end
+    local function tick(clicked)
+        if leave then quit();return end
+        if saving then
+            saving=saving-1
+            if saving<=0 then quit() end
+            return
+        end
+        local menu=visible("W_MainMenu_C")
+        if not started then
+            if not menu or not valid(menu.button_new) or not valid(menu.button_continue) then return end
+            assertProfile(id)
+            assert(destination or level=="Current","Unsupported LUTT location "..level)
+            started=true
+            local mode=os.getenv("LUTT_CUSTOM_MODE")
+            report(mode=="resume" and "resume" or "start")
+            if mode=="resume" then
+                assert(helpers.GetGameplayStatics():DoesSaveGameExist("MasterSaveData",0),"Cannot resume this profile")
+                menu[continueEvent](menu,menu.button_continue)
+            else
+                assert(mode=="new","Missing profile mode")
+                menu:NewGamePromptAnswered(true)
+            end
+            return
+        end
+        ticks=ticks+1
+        if menu and entered then quit();return end
+        assert(runtime.loaded() or ticks<900,"Level did not load in time")
+        if menu then return end
+        local pause=visible("Widget_Pause_C")
+        if pause then
+            local name=pause:GetFullName()
+            local b=host==name and back and StaticFindObject(back)
+            if not valid(b) then
+                b=button(pause)
+                host,back=name,b:GetFullName():gsub("^%S+ ","")
+            end
+            local over=b:IsHovered()
+            b:SetBrushColor(over and {R=1,G=.93,B=.8,A=1} or {R=.22,G=.76,B=.72,A=1})
+            if clicked and over then
+                if not runtime.loaded() then quit();return end
+                assertProfile(id)
+                local gi=helpers.GetGameInstance()
+                assert(valid(gi) and valid(gi.CurrentUserSave),"No custom user loaded")
+                -- Saving the temporary raised island position would offset
+                -- the next spawn by a further 15,000 cm on each resume.
+                if anchor=="Island" then gi:SaveCurrentUserData() else gi:SaveGame() end
+                saving=8
+            end
+            return
+        end
+        local pc=helpers.GetPlayerController()
+        if not valid(pc) or not valid(pc.Pawn) then return end
+        local gi=helpers.GetGameInstance()
+        if not valid(gi) or not valid(gi.CurrentUserSave) then return end
+        entered=true
+        ready=ready+1
+        if ready<8 then return end
+        if destination and not runtime.loaded() then
+            local loc=gi.CurrentUserSave.CurrentLocation
+            local current=type(loc)=="string" and loc or loc:ToString()
+            if current~=destination and not (destination=="TutHome" and current=="Home") then
+                if ready>=30 and not travelled then
+                    assertProfile(id)
+                    travelled=true
+                    gi:FastTravel(FName(destination))
+                end
+                return
+            end
+        end
+        assertProfile(id)
+        runtime.update()
+        if runtime.loaded() then report("ready") end
+    end
+    RegisterKeyBind(Key.LEFT_MOUSE_BUTTON or 1,function()click=true end)
+    RegisterKeyBind(Key.F10 or 121,function()leave=true end)
+    LoopAsync(150,function()
+        if closed then return true end
+        if not queued then
+            queued=true
+            ExecuteInGameThread(function()
+                local pressed=click;click=false
+                local ok,err=pcall(tick,pressed)
+                if not ok then
+                    print("[LuttMaps] Custom session stopped: "..tostring(err).."\n")
+                    pcall(report,started and "failed" or "blocked")
+                    leave=true
+                end
+                queued=false
+            end)
+        end
+        return false
+    end)
+end
+return {start=start}

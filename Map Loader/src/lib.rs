@@ -8,6 +8,9 @@ fn plan() -> Result<String> {
             .context("Missing host directory")?
             .join("maps/active.luttmap"),
     )?;
+    render(map)
+}
+fn render(map: luttmap::Map) -> Result<String> {
     let env = map.environment;
     let mut out = format!(
         "OK2 {} {} {} {}\n",
@@ -64,10 +67,38 @@ fn plan() -> Result<String> {
 /// The caller must supply writable storage for capacity bytes.
 #[no_mangle]
 pub unsafe extern "C" fn lutt_read_active(out: *mut u8, capacity: usize) -> i32 {
+    reply(out, capacity, plan)
+}
+
+/// Validate the exact selected bytes. Never consult active.luttmap for a session.
+/// # Safety
+/// The input and output must point to disjoint readable and writable ranges of the given sizes.
+#[no_mangle]
+pub unsafe extern "C" fn lutt_read_selected(
+    data: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+) -> i32 {
+    if data.is_null() || len > luttmap::MAX_SIZE {
+        return 0;
+    }
+    reply(out, capacity, || {
+        render(luttmap::decode(unsafe {
+            std::slice::from_raw_parts(data, len)
+        })?)
+    })
+}
+
+unsafe fn reply(
+    out: *mut u8,
+    capacity: usize,
+    f: impl FnOnce() -> Result<String> + std::panic::UnwindSafe,
+) -> i32 {
     if out.is_null() {
         return 0;
     }
-    let (sign, text) = match catch_unwind(plan) {
+    let (sign, text) = match catch_unwind(f) {
         Ok(Ok(text)) => (1, text),
         Ok(Err(e)) => (-1, format!("ERROR {e:#}\n")),
         Err(_) => (-1, "ERROR Map reader failed\n".to_owned()),
