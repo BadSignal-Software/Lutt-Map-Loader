@@ -36,20 +36,24 @@ function StaticFindObject(name)
     return {name=name,IsValid=valid,IsA=valid}
 end
 io.popen=function()return {read=function()return table.remove(rows,1)end,close=valid}end
-local script="Map Loader/Mods/LuttMaps/Scripts/runtime.lua"
-rows={"ERROR Checksum mismatch"};dofile(script);assert(not queue)
+local runtime=dofile("Map Loader/Mods/LuttMaps/Scripts/runtime.lua")
+local function load()
+    runtime.load(string.rep("a",64))
+    queue=runtime.update
+end
+rows={"ERROR Checksum mismatch"};assert(not pcall(load) and not queue)
 rows={"OK2 Lighting_Suburb02Evening World Suburb02 19","SKY 120 94 23 44 123 88 100 102 222 400 600",
   "edit mesh StaticMeshActor_1 "..model.." 100 200 300 5 90 15 1 1.5 2 1 0",
   "remove actor Character_Holly_C_1 /Game/AI/Character_Holly.Character_Holly_C 0 0 0 0 0 0 1 1 1 0 1"}
 for _=1,17 do rows[#rows+1]="spawn actor - /Game/AI/Character_Paul.Character_Paul_C 1 2 3 0 0 0 1 1 1 0 0" end
-dofile(script);queue();assert(#calls==0);ready=true;queue();assert(#calls==0);loaded=true;queue()
+load();queue();assert(#calls==0);ready=true;queue();assert(#calls==0);loaded=true;queue()
 assert(#calls==14 and density==.04 and rock.p.X==100 and rock.scale.Y==1.5 and rock.r.Yaw==90)
 assert(npc.hidden and not npc.collision)
 queue();queue();assert(#calls==17)
 worldId=2;queue();assert(#calls==31)
 rows={"OK2 Original Island Current 1","DEFAULT","spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -50 0 0 0 20 20 1 1 0"}
-dofile(script);queue();assert(#calls==32 and calls[32].StaticMeshComponent.mesh and pawn.landed.Z==15109)
+load();queue();assert(#calls==32 and calls[32].StaticMeshComponent.mesh and pawn.landed.Z==15109)
 pawn.landed=nil
 rows={"OK2 Original Island Current 1","DEFAULT","spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -50 0 0 0 20 20 1 0 0"}
-dofile(script);queue();assert(not pawn.landed)
+load();queue();assert(not pawn.landed)
 print("PASS level gating, edits, removal, fog, batching, spawning, world travel and island floor check")

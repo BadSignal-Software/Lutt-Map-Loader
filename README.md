@@ -1,31 +1,40 @@
 # Lutt Map Loader
 
-Windows x64 Custom Levels browser for [Lutt Map Editor](https://github.com/BadSignal-Software/Lutt-Map-Editor). The current main-menu entry is library-only. Play is disabled pending a separate save system. No map is automatically applied to the campaign.
+Windows x64 custom levels for [Lutt Map Editor](https://github.com/BadSignal-Software/Lutt-Map-Editor). This is an experimental UE4SS mod for the Unreal 5.4 build of Light Up The Town. Verify the game build and keep your own backups. The format is offline and unsigned. Use trusted maps and mods.
 
-## Install
+## Install and play
 
-1. Close LUTT. Back up your saves. First check that your UE4SS build already works with the game, with UEHelpers and Lua io.popen enabled. This project does not install a proxy DLL or re-enable disabled mods.
-2. Run Build.ps1 from PowerShell with Rust installed, or use a matched prebuilt loader. Merge dist/Loader/Binaries/Win64 into LightUpTheTown/Binaries/Win64 next to the shipping executable. The editor's Injector can install that folder on a clean UE4SS installation.
-3. Check for lutt_loader.dll, lutt-bridge.exe and ue4ss/Mods/LuttMaps/Scripts/main.lua. The mod has enabled.txt. If your mod manager requires a mods.txt entry, enable LuttMaps there.
-4. Add maps using the editor's Injector, or place v2 .luttmap files in Win64/maps. Open **Custom Levels** at the top right of the main menu. Refresh picks up new files. Show in folder selects the file in Explorer. Delete requires confirmation and moves only that file to maps/Trash. Move it back to maps to restore it. Close or Escape returns to the title menu.
+1. Close LUTT. Use **Injector → Install / update UE4SS mod** in the full Studio build. It needs working UE4SS with UEHelpers, Lua io.popen and mods enabled. To build manually, run **.\Build.ps1** with Rust on Windows, then merge dist/Loader/Binaries/Win64 into LightUpTheTown/Binaries/Win64. Keep all six files together.
+2. Add maps with **Add to library** or put [v2 maps](Format/SPEC.md) in Win64/maps. Start LUTT and choose **Custom Levels** at the top right. Refresh picks up new files. Show in folder selects a file. Delete moves only the selected map to maps/Trash. Restore its original name to reconnect its profile.
+3. Select a map and click **Play**. The title screen stays open while a second game window starts. Finish any first-run screens. New profiles use the game's New Game flow, which can include the tutorial. Existing profiles use Continue. Supported named areas request FastTravel and wait for the correct level. Developer/test maps and some streamed areas have no direct travel destination. The mod stops if it cannot match a location.
+4. Pause in the custom game and click **Return to Menu**. This requests the game's save after the edits finish and closes the custom window. Island maps request user-data saving to avoid storing a raised spawn. F10 exits without requesting an additional save. Built-in autosaves still apply. Closing a custom session returns to the original library.
 
-## How it works
+## Save boundaries
 
-The main menu uses W_MainMenu_C and native UMG widgets. The bridge lists valid maps and accepts opaque content-bound identifiers for Explorer and Trash actions. The browser never loads runtime.lua or calls save or travel handlers. The previous world editing pipeline is retained separately for future isolated gameplay tests. See [format details](Format/SPEC.md).
+Each profile is under **Win64/maps/Profiles/<map-id>/Saved/SaveGames**. The ID covers the filename and map bytes. Renaming or replacing a map starts a different profile. Keep this folder if you move or reinstall the game. The bridge refuses an incomplete save set instead of requesting a new game over it. Back up a damaged profile separately before moving it aside. Never move its saves into your regular save folder.
+
+The ordinary title process only manages the library. Play validates the selected map again, creates a profile with an inherited low integrity label and starts a restricted Windows child. The preflight child must write inside the profile and must be denied creation in the normal parent. The launch redirects Unreal's UserDir, sets process-local profile and temp variables and requests NoSteam. Only the low-integrity bridge can return the selected DLL plan. The child checks Unreal's reported saved directory before starting gameplay, applying changes, travelling or requesting a save. No campaign save files are swapped, copied or patched.
+
+This relies on normal Windows file integrity labels and a local filesystem with Windows access controls. Low integrity limits writes to normal files but is not a read barrier or a sandbox for untrusted code. Other low-integrity files, external programs, third-party mods, Steam relaunch and cloud behavior are outside this protection. Avoid save managers. Do not weaken permissions to work around launch errors. The launcher rejects unsupported paths and has no normal-privilege fallback. Two game windows need more memory. Some game, UE4SS or Steam builds may block the second window, require a writable log folder or ignore the redirect. If the second window stays on the normal title screen, close it. Do not manually choose Continue or New Game there.
+
+[Windows integrity levels](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) · [Unreal UserDir](https://dev.epicgames.com/documentation/en-us/unreal-engine/API/Runtime/Core/FPaths/CustomUserDirArgument) · [UE4SS world API](https://docs.ue4ss.com/lua-api/classes/uworld.html)
 
 ## Tests
 
-Run from the repository root.
+From the repository root with Windows, Rust, Node.js and Lua 5.4, run
 
 ```powershell
 .\Build.ps1
 cargo test --release --workspace --locked
 node tests/loader.mjs
 node tests/library.mjs
+rustc tests/dummy.rs -o target/dummy.exe
+node tests/isolation.mjs
 lua tests/menu.lua
+lua tests/session.lua
 lua tests/bridge.lua
 ```
 
-Pass a real editor export as the optional first argument to tests/loader.mjs. The Node test runs the actual DLL host in an isolated temporary Win64 and tests malformed and corrupted input. The Lua test uses mock engine objects. Live UE4SS behavior still needs confirmation with your game version. The checksum provides no publisher authentication. Install only trusted binaries and maps.
+The isolation test runs the real bridge and DLL with a dummy game and disposable files. It checks two map IDs, resume, incomplete saves and denial of file creation, overwrite and deletion in a mock campaign. The Lua tests use mock objects. These checks do not establish live game compatibility. For a live smoke test use a disposable Windows account without campaign progress or cloud sync. Test Tutorial_Home, return, resume, then play a different map and compare profile directories. Confirm that a failed path check exits before gameplay.
 
-[UE4SS object API](https://docs.ue4ss.com/lua-api/classes/uobject.html) · [World spawning](https://docs.ue4ss.com/lua-api/classes/uworld.html) · [MIT license](LICENSE)
+[MIT license](LICENSE)

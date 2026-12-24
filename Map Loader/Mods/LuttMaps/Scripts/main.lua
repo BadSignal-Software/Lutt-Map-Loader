@@ -1,8 +1,16 @@
--- Menu-only entry point. Never invoke the world editor or campaign handlers here.
+-- Only a restricted child can obtain the selected plan. Ordinary launches
+-- mount the browser and never call gameplay or save functions.
+local custom=os.getenv("LUTT_CUSTOM_ID")
+if custom then
+    assert(#custom==64 and custom:match("^%x+$"),"Invalid session")
+    require("session").start(custom)
+    return
+end
 local source=debug.getinfo(1,"S").source:gsub("^@",""):gsub("\\","/")
 local install=source:match("^(%a:/.*)/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
+local watching
 local function bridge(action,id)
-    assert(action=="list" or action=="show" or action=="trash")
+    assert(action=="list" or action=="show" or action=="trash" or action=="play")
     local command=[[.\lutt-bridge.exe]]
     if install then
         assert(install:lower():match("/win64$") and not install:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
@@ -15,10 +23,13 @@ local function bridge(action,id)
     end
     if install then command='"'..command..'"' end
     local pipe=assert(io.popen(command,"r"))
-    local rows,success={},false
+    local rows,success,err={},false,nil
     for line in pipe:lines() do
         line=line:gsub("\r$","")
-        if line=="END" or line=="OK" then success=true
+        if line:match("^ERROR ") then err=line:sub(7)
+        elseif action=="play" and line:match("^RUN %d+$") then
+            watching={run=line:sub(5),id=id,ticks=0}
+        elseif line=="END" or line=="OK" then success=true
         else
             local key,level,anchor,count,name=line:match("^(%x+) ([%w_]+) (%a+) (%d+) (.+)$")
             if key and #key==64 then
@@ -26,7 +37,7 @@ local function bridge(action,id)
             end
         end
     end
-    assert(pipe:close() and success,"Map library unavailable")
+    assert(pipe:close() and success,err or "Map library unavailable")
     table.sort(rows,function(a,b) return a.name==b.name and a.key<b.key or a.name<b.name end)
     return rows
 end
@@ -132,11 +143,11 @@ local function mount(menu)
     tile(.07,.075,.86,.85,navy)
     tile(.07,.075,.86,.009,mint)
     tile(.095,.105,.29,.088,navy,"Custom Levels",36,cream)
-    tile(.404,.124,.105,.05,blue,#items.."  MAPS",15,mint)
+    tile(.404,.124,.105,.05,blue,#items..(#items==1 and "  MAP" or "  MAPS"),15,mint)
     tile(.652,.112,.114,.068,blue,"Refresh",18,cream,function()refresh()end)
     tile(.78,.112,.12,.068,cream,"Close",18,navy,close)
     local start=math.floor((selected-1)/5)*5+1
-    local function choose(i) selected=i;confirm=false;dirty=true;notice="" end
+    local function choose(i) watching=nil;selected=i;confirm=false;dirty=true;notice="" end
     for i=start,math.min(start+4,#items) do
         local entry=items[i]
         local fill=i==selected and mint or blue
@@ -160,8 +171,13 @@ local function mount(menu)
                 notice=ok and "Moved to maps/Trash" or "Delete failed. Check the refreshed list."
             end)
         else
-            tile(.567,.472,.307,.08,"425970","Play   •   Coming soon",19,"CCDAE3")
-            tile(.56,.555,.322,.05,blue,"Separate save support is pending.",14,cream)
+            tile(.567,.472,.307,.08,mint,"Play",21,navy,function()
+                local ok,err=pcall(bridge,"play",item.key)
+                notice=ok and "Opening a separate game window   •   Pause to return here" or
+                    ("Launch blocked   •   "..short(tostring(err):gsub("^.-:%d+: ",""),98))
+                dirty=true
+            end)
+            tile(.56,.555,.322,.05,blue,"Separate save for this version of the map",14,cream)
             tile(.567,.627,.196,.087,gold,"Show in folder",16,navy,function()
                 notice=pcall(bridge,"show",item.key) and "Opened in Explorer" or "File unavailable. Refresh the list."
                 dirty=true
@@ -174,6 +190,35 @@ local function mount(menu)
     end
     tile(.1,.863,.8,.042,navy,notice~="" and notice or "Local library   •   Campaign saves are untouched",14,cream)
     dirty=false
+end
+local messages={
+    start="Opening custom save…",resume="Resuming custom save…",
+    ready="Playing in a separate window   •   Pause to return here",
+    blocked="Custom play stopped   •   Save path or level check failed",
+    failed="Could not load the map   •   Check the loader and game version",
+    done="Returned from the custom game"
+}
+local function checkLaunch()
+    if not watching then return end
+    watching.ticks=watching.ticks+1
+    if watching.ticks%10~=0 then return end
+    local f=io.open((install or ".").."/maps/Profiles/"..watching.id.."/session.txt","r")
+    if f then
+        local line=f:read(80) or ""
+        f:close()
+        local run,state=line:match("^(%d+) (%a+)")
+        if run==watching.run and messages[state] and state~=watching.state then
+            watching.state=state
+            notice=messages[state]
+            dirty=true
+            if state=="done" or state=="failed" or state=="blocked" then watching=nil;return end
+        end
+    end
+    if watching.state~="ready" and watching.ticks>=1800 then
+        watching=nil
+        notice="No launch confirmation   •   Check the second window and UE4SS"
+        dirty=true
+    end
 end
 local function tick(key)
     local menu
@@ -193,6 +238,7 @@ local function tick(key)
         host=menu and path(menu) or nil
     end
     if not menu then return end
+    if active then checkLaunch() end
     if not launcher then mount(menu) end
     if key=="escape" and active then close();return end
     if not active then

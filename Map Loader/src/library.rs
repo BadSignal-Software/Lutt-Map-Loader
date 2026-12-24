@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-fn regular(path: &Path, dir: bool) -> Result<bool> {
+pub(crate) fn regular(path: &Path, dir: bool) -> Result<bool> {
     let m = path.symlink_metadata()?;
     Ok(m.file_attributes() & 0x400 == 0
         && if dir {
@@ -20,7 +20,7 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
     let listing = matches!(args,[s] if s=="list");
     ensure!(
         listing
-            || matches!(args,[s,id] if (s=="show"||s=="trash")&&id.len()==64&&id.bytes().all(|b|b.is_ascii_hexdigit())),
+            || matches!(args,[s,id] if matches!(s.as_str(),"show"|"trash"|"play"|"plan"|"probe")&&id.len()==64&&id.bytes().all(|b|b.is_ascii_hexdigit())),
         "Invalid library command"
     );
     let folder = root.join("maps");
@@ -61,6 +61,20 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
                 map.meta.name
             );
         } else if args[1] == id {
+            match args[0].as_str() {
+                "play" => {
+                    let launch = crate::session::launch(root, &id)?;
+                    println!("RUN {launch}");
+                    println!("OK");
+                    return Ok(());
+                }
+                "probe" => return crate::session::probe(root, &id),
+                "plan" => {
+                    crate::session::verify(root, &id)?;
+                    return crate::read_plan(root, Some(&data));
+                }
+                _ => {}
+            }
             if args[0] == "trash" {
                 let trash = folder.join("Trash");
                 if !trash.exists() {
