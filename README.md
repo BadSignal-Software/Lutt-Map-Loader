@@ -9,6 +9,10 @@ Windows x64 custom levels for [Lutt Map Editor](https://github.com/BadSignal-Sof
 3. Select a map and click **Play**. The original library stays open while a second window initializes. Both new and saved sessions ask the native level streaming manager for the selected playable area directly. For Tutorial_Home, the mod marks TutHome visited in the private profile and selects TutHome_Default. The base environment is still the tutorial home. At startup the custom loader asks LUTT to skip the Bean and Chuck barn conversation if it starts. Other sequences keep their usual behavior. The mod does not run the New Game cinematic or the Continue handler. Local gameplay scripts may still run. Current and Island layouts use the same home area as a host. Levels with no supported non-cinematic route stop with a message.
 4. Pause in the custom game and click **Return to Menu**. This requests the game's save after the edits finish and closes the custom window. Island maps request user-data saving to avoid storing a raised spawn. F10 exits without requesting an additional save. Built-in autosaves still apply. Closing a custom session returns to the original library.
 
+## Landscape maps
+
+Update the DLL, bridge and scripts together. For a map with custom ground, the DLL expands the validated height grid to 625 solid tiles. Ground is built before the regular actor edits, so allow a few seconds for placement. Island travel still requires a flat landing and a successful batch. The mod resolves the grass, dirt, road and snow resources from the local game. It leaves the cooked level terrain and packaged assets in place.
+
 ## Save boundaries
 
 Each profile is under **Win64/maps/Profiles/<map-id>/Saved/SaveGames**. The ID covers the filename and map bytes. Renaming or replacing a map starts a different profile. Keep this folder if you move or reinstall the game. The bridge refuses an incomplete save set instead of requesting a new game over it. Back up a damaged profile separately before moving it aside. Never move its saves into your regular save folder.

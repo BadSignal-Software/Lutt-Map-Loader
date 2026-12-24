@@ -4,6 +4,10 @@ local model="/Game/Meshes/Rock.Rock"
 local target="/Game/Levels/Suburb02.Suburb02:PersistentLevel"
 local function make()
     local comp={IsValid=valid,SetMobility=function(self,v)self.mobility=v end,SetStaticMesh=function(self,m)self.mesh=m;return true end}
+    function comp:SetMaterial(slot,m) assert(slot==0);self.material=m end
+    function comp:CreateDynamicMaterialInstance(slot,base,name)
+        return {IsValid=valid,base=base,SetTextureParameterValue=function(self,k,v) self[k]=v.name end}
+    end
     comp.StaticMesh={IsValid=valid,GetFullName=function()return "StaticMesh "..model end}
     local a={RootComponent=comp,StaticMeshComponent=comp,IsValid=valid,IsA=valid}
     function a:K2_SetActorLocationAndRotation(p,r) self.p=p;self.r=r;return true end
@@ -56,4 +60,15 @@ load();queue();assert(#calls==32 and calls[32].StaticMeshComponent.mesh and pawn
 pawn.landed=nil
 rows={"OK2 Original Island Current 1","DEFAULT","spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -50 0 0 0 20 20 1 0 0"}
 load();queue();assert(not pawn.landed)
+function FName(name)return name end
+local tile="spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -160 0 0 0 4 4 3.2 1 0 "
+rows={"OK2 Original Island Current 1","DEFAULT",tile.."Other"}
+assert(not pcall(load))
+rows={"OK2 Original Island Current 4","DEFAULT",tile.."Dirt",tile.."Snow",tile.."Grass",tile.."Road"}
+load();queue()
+assert(pawn.landed and calls[#calls-3].StaticMeshComponent.material.BaseColor:find("dirt_01_diffuse"))
+assert(calls[#calls-2].StaticMeshComponent.material.name:find("MI_Snow_Master"))
+assert(calls[#calls-1].StaticMeshComponent.material.name:find("MI_grass_NoSnow"))
+assert(calls[#calls].StaticMeshComponent.material.name:find("M_Asphalt_NoSnow"))
+print("PASS landscape, dirt, grass, snow, road and landing")
 print("PASS level gating, edits, removal, fog, batching, spawning, world travel and island floor check")

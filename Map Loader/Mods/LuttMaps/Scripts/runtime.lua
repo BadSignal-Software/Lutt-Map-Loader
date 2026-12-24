@@ -6,6 +6,13 @@ local function tokens(line)
     for token in line:gmatch("%S+") do result[#result+1]=token end
     return result
 end
+local surfaces={
+    Grass="/Game/stylized_house/Materials/building_materials/base_materials/MI_grass_NoSnow.MI_grass_NoSnow",
+    Road="/Game/Materials/Street/M_Asphalt_NoSnow.M_Asphalt_NoSnow",
+    Snow="/Game/ChristmasMarket/Materials/MI_Snow_Master.MI_Snow_Master"
+}
+surfaces.Dirt=surfaces.Grass
+local materials={}
 local function decode(pipe)
     local line=assert(pipe:read("*l"),"No reply from lutt-bridge.exe")
     local preset,anchor,level,count=line:match("^OK2 ([%w_]+) (%a+) ([%w_]+) (%d+)%s*$")
@@ -20,8 +27,9 @@ local function decode(pipe)
     local rows={}
     for i=1,tonumber(count) do
         local row=tokens(assert(pipe:read("*l"),"Truncated edit list"))
-        assert(#row==15 and row[4]:match("^/[%w_/%.-]+$"),"Invalid edit")
-        local a={action=row[1],kind=row[2],target=row[3],asset=row[4]}
+        assert((#row==15 or (#row==16 and surfaces[row[16]] and row[1]=="spawn" and
+            row[2]=="mesh" and row[4]=="/Engine/BasicShapes/Cube.Cube")) and row[4]:match("^/[%w_/%.-]+$"),"Invalid edit")
+        local a={action=row[1],kind=row[2],target=row[3],asset=row[4],surface=row[16]}
         for j=5,15 do a[j-4]=assert(tonumber(row[j])) end
         rows[i]=a
     end
@@ -104,6 +112,22 @@ local function makeMesh(world,path,p,r)
     assert(comp:SetStaticMesh(mesh)~=false,"SetStaticMesh failed")
     return actor
 end
+local function paint(comp,name)
+    local mat=materials[name]
+    if not valid(mat) then
+        mat=resolve(surfaces[name])
+        if name=="Dirt" then
+            local tex="/Game/AdvancedFurShader/Textures/Dirt/"
+            local dirt=comp:CreateDynamicMaterialInstance(0,mat,FName("None"))
+            assert(valid(dirt),"Missing ground material instance")
+            dirt:SetTextureParameterValue(FName("BaseColor"),resolve(tex.."dirt_01_diffuse.dirt_01_diffuse"))
+            dirt:SetTextureParameterValue(FName("Normal"),resolve(tex.."dirt_01_normal.dirt_01_normal"))
+            mat=dirt
+        end
+        materials[name]=mat
+    end
+    comp:SetMaterial(0,mat)
+end
 local function original(level,a)
     local obj=StaticFindObject(level.."."..a.target)
     assert(valid(obj),"Missing original "..a.target)
@@ -141,6 +165,7 @@ local function apply(world,level,base,a)
     actor:SetActorScale3D({X=a[7],Y=a[8],Z=a[9]})
     actor:SetActorEnableCollision(a[10]==1)
     actor:SetActorHiddenInGame(a[11]==1)
+    if a.surface then paint(actor.StaticMeshComponent,a.surface) end
 end
 local function findLevel(world)
     if plan.level=="Current" then return "" end
@@ -171,6 +196,7 @@ local function tick()
             if plan.anchor=="Island" then base.Z=base.Z+15000
             elseif valid(pawn.CapsuleComponent) then base.Z=base.Z-pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() end
         end
+        materials={}
         lastWorld,nextEdit,failed,landable=id,1,0,false
         attempt(environment)
     end
