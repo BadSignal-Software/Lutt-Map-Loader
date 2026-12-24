@@ -13,12 +13,16 @@ fn plan() -> Result<String> {
 fn render(map: luttmap::Map) -> Result<String> {
     let env = &map.environment;
     let mut out = format!(
-        "OK2 {} {} {} {}\n",
+        "OK2 {} {} {} {}",
         env.preset,
         env.anchor,
         env.level,
         map.edit_count()
     );
+    if let Some([x, y, z]) = map.spawn {
+        write!(out, " START {x} {y} {z}")?;
+    }
+    out.push('\n');
     if let Some(sky) = env.sky {
         out.push_str("SKY");
         for n in sky {
