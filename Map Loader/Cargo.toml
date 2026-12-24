@@ -12,6 +12,7 @@ name = "lutt-bridge"
 path = "src/main.rs"
 
 [dependencies]
+sha2 = "0.10"
 luttmap = { path = "../Format" }
 libloading = "0.8"
 anyhow = "1"

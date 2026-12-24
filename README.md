@@ -1,19 +1,17 @@
 # Lutt Map Loader
 
-Windows x64 runtime for offline v2 maps made with [Lutt Map Editor](https://github.com/BadSignal-Software/Lutt-Map-Editor). It adds meshes and native game Blueprints, edits placed actors in a loaded level, applies lighting parameters, and supports building an island above the current world.
+Windows x64 Custom Levels browser for [Lutt Map Editor](https://github.com/BadSignal-Software/Lutt-Map-Editor). The current main-menu entry is library-only. Play is disabled pending a separate save system. No map is automatically applied to the campaign.
 
 ## Install
 
 1. Close LUTT. Back up your saves. First check that your UE4SS build already works with the game, with UEHelpers and Lua io.popen enabled. This project does not install a proxy DLL or re-enable disabled mods.
 2. Run Build.ps1 from PowerShell with Rust installed, or use a matched prebuilt loader. Merge dist/Loader/Binaries/Win64 into LightUpTheTown/Binaries/Win64 next to the shipping executable. The editor's Injector can install that folder on a clean UE4SS installation.
 3. Check for lutt_loader.dll, lutt-bridge.exe and ue4ss/Mods/LuttMaps/Scripts/main.lua. The mod has enabled.txt. If your mod manager requires a mods.txt entry, enable LuttMaps there.
-4. Stage a .luttmap with the editor or place it at maps/active.luttmap under Win64. Restart LUTT and enter the intended neighborhood. The loader waits for that area's PersistentLevel and a valid player. Check UE4SS.log for [LuttMaps]. Remove active.luttmap or disable the mod and restart to stop applying a layout.
+4. Add maps using the editor's Injector, or place v2 .luttmap files in Win64/maps. Open **Custom Levels** at the top right of the main menu. Refresh picks up new files. Show in folder selects the file in Explorer. Delete requires confirmation and moves only that file to maps/Trash. Move it back to maps to restore it. Close or Escape returns to the title menu.
 
 ## How it works
 
-The UE4SS script invokes a fixed sibling host, which loads the DLL by absolute path. The exported C function lutt_read_active reads the local map, validates framing, checksum, JSON, assets and transforms, and returns a bounded plan. The editor and DLL share [the v2 format](Format/SPEC.md). The caller supplies a writable buffer and its capacity. A positive return gives plan length, negative gives diagnostic length with the sign reversed, and zero signals a buffer problem.
-
-Lua runs up to 16 operations per game-thread callback. It checks original class and mesh identity before mutation. Removal hides an actor and disables collision. Scripts attached to hidden actors may continue to run. Moving a static actor can change baked lighting. The game retains its own travel, AI, quests, navigation and save system. Lighting parameters depend on components and materials being present. A missing asset or runtime failure can leave partial edits. This is a runtime mod, with no repacking of the installed content.
+The main menu uses W_MainMenu_C and native UMG widgets. The bridge lists valid maps and accepts opaque content-bound identifiers for Explorer and Trash actions. The browser never loads runtime.lua or calls save or travel handlers. The previous world editing pipeline is retained separately for future isolated gameplay tests. See [format details](Format/SPEC.md).
 
 ## Tests
 
@@ -23,6 +21,8 @@ Run from the repository root.
 .\Build.ps1
 cargo test --release --workspace --locked
 node tests/loader.mjs
+node tests/library.mjs
+lua tests/menu.lua
 lua tests/bridge.lua
 ```
 
