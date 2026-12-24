@@ -8,6 +8,14 @@ fn main() {
         assert_eq!(profile, root.join("maps/Profiles").join(&id));
         assert!(env::args().any(|s| s == format!("-UserDir={}", profile.display())));
         assert_eq!(env::var_os("LOCALAPPDATA").unwrap(), profile);
+        let runtime = root.join(env::var("LUTT_CUSTOM_RUNTIME").unwrap());
+        let args: Vec<_> = env::args().collect();
+        assert!(args
+            .windows(2)
+            .any(|v| v[0] == "--ue4ss-path" && PathBuf::from(&v[1]) == runtime.join("UE4SS.dll")));
+        fs::write(runtime.join("UE4SS.log"), "child log").unwrap();
+        assert!(fs::write(runtime.join("UE4SS.dll"), "oops").is_err());
+        assert!(fs::write(root.join("ue4ss/UE4SS.log"), "oops").is_err());
         let normal = root.join("MockCampaign");
         assert!(fs::write(normal.join("existing.sav"), "oops").is_err());
         assert!(fs::write(normal.join("new.sav"), "oops").is_err());

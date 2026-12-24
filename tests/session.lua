@@ -14,8 +14,14 @@ setmetatable(obj,{__index=function(_,k)
     if k:match("^BndEvt__") then return function()resume=resume+1 end end
 end})
 local sys={GetProjectSavedDirectory=function()return saved end,QuitGame=function()quit=quit+1 end}
-local saves=0
-local gi={IsValid=valid,SaveGame=function()saves=saves+1 end,CurrentUserSave={IsValid=valid},FastTravel=function(_,v)travel=travel+1;location=v end}
+local saves,pops,row,visited,worldReady=0,0
+function obj:RemoveSelfWidgetFromStack()pops=pops+1 end
+function FindFirstOf(name)
+    assert(name=="BP_LevelStreamingManager_C")
+    return {IsValid=valid,ChangeLevelEvent=function(_,fade,a,b,r)assert(fade and a>=0 and b>=0);travel=travel+1;row=r end}
+end
+
+local gi={IsValid=valid,SaveGame=function()saves=saves+1 end,CurrentUserSave={IsValid=valid,MarkHasVisitedLocation=function(_,v)visited=v end},FastTravel=function(_,v)travel=travel+1;location=v end}
 local helpers={
     GetPlayerController=function()return {IsValid=valid,Pawn=obj}end,
     GetGameInstance=function()gi.CurrentUserSave.CurrentLocation=location;return gi end,
@@ -40,25 +46,37 @@ button.AddChild=function()return button end
 setmetatable(button,{__index=function(_,k)if k:match("^Set")then return valid end end})
 obj.WidgetTree={RootWidget=button}
 function StaticConstructObject()return button end
-function StaticFindObject()return button end
+function StaticFindObject(name)if name:match("PersistentLevel$") and not worldReady then return nil end;return button end
 local session=dofile("Map Loader/Mods/LuttMaps/Scripts/session.lua")
 local function start(m,s,l)
     mode,saved,level,location,bindings,show,loaded=m,s,l,"TutHome",{},"W_MainMenu_C",false
+    worldReady=false;row=nil;visited=nil
     session.start(key)
     cb();cb()
 end
 start("new","C:/MockCampaign/Saved","Tutorial_Home")
 assert(quit==1 and new==0 and resume==0 and edits==0)
 start("new",dir.."/Saved/","Tutorial_Home")
-assert(new==1 and resume==0 and edits==0)
+assert(new==0 and resume==0 and edits==0 and pops==1 and travel==1)
+assert(row=="TutHome_Default" and visited=="TutHome")
+show=nil; for _=1,12 do cb() end
+assert(not loaded and travel==1)
+worldReady=true
 show=nil
 for _=1,10 do cb() end
-assert(edits>0 and travel==0)
+assert(edits>0 and travel==1)
 show="Widget_Pause_C";cb();bindings[1]();cb();assert(saves==1 and quit==1);for _=1,8 do cb() end;assert(quit==2)
 start("resume",dir.."/Saved","Suburb02")
-assert(new==1 and resume==1)
+assert(new==0 and resume==0 and pops==2 and row=="Suburb02_Default" and visited=="Suburb02")
+worldReady=true
 show=nil
 for _=1,40 do cb() end
-assert(location=="Suburb02" and travel==1 and loaded)
+assert(travel==2 and loaded)
 bindings[121]();cb();assert(quit==3 and saves==1)
-print("PASS mismatched save path, new, resume, travel, pause Return and F10")
+start("resume",dir.."/Saved","Tutorial_Home")
+assert(row=="TutHome_Default" and visited=="TutHome" and travel==3)
+start("new",dir.."/Saved","Current")
+assert(row=="TutHome_Default" and travel==4)
+start("new",dir.."/Saved","MainMenu")
+assert(new==0 and resume==0 and travel==4 and not loaded and quit==4)
+print("PASS isolated new and resumed direct travel, level readiness, no story handlers, unsupported level, Return and F10")

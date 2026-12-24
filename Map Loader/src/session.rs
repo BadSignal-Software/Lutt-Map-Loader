@@ -1,5 +1,5 @@
 //! A campaign process only launches a new, low-integrity game. Never swap or
-//! back up saves, even temporarily. All writable session files are per map.
+//! back up saves, even temporarily. Save files are per map.
 use crate::library::regular;
 use anyhow::{bail, ensure, Context, Result};
 use std::{
@@ -182,7 +182,7 @@ fn mode(profile: &Path) -> Result<&'static str> {
     );
     Ok("resume")
 }
-fn child_env(dir: &str, id: &str, mode: &str, launch: &str) -> Vec<u16> {
+fn child_env(dir: &str, id: &str, mode: &str, launch: &str, runtime: &str) -> Vec<u16> {
     let mut vars: Vec<_> = env::vars_os()
         .filter_map(|(k, v)| {
             let key = k.to_str()?.to_uppercase();
@@ -203,6 +203,7 @@ fn child_env(dir: &str, id: &str, mode: &str, launch: &str) -> Vec<u16> {
     }
     vars.extend([
         format!("LUTT_CUSTOM_MODE={mode}"),
+        format!("LUTT_CUSTOM_RUNTIME={runtime}"),
         format!("LUTT_CUSTOM_RUN={launch}"),
         format!("LUTT_CUSTOM_ID={id}"),
         format!("LUTT_CUSTOM_DIR={dir}"),
@@ -278,6 +279,7 @@ pub fn probe(root: &Path, id: &str) -> Result<()> {
     let test = p.join(name);
     drop(opts().open(&test)?);
     fs::remove_file(test)?;
+    crate::play_runtime::probe(root)?;
     Ok(())
 }
 fn running(pid: u32) -> Result<bool> {
@@ -343,12 +345,18 @@ pub fn launch(root: &Path, id: &str) -> Result<String> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos()
         .to_string();
-    let vars = child_env(dir, id, mode(&p)?, &launch);
+    let profile_mode = mode(&p)?;
+    let runtime = crate::play_runtime::stage(root)?;
+    let name = runtime
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("No runtime name")?;
+    let vars = child_env(dir, id, profile_mode, &launch, name);
     let (test, _) = spawn_low(
         child.as_raw_handle(),
         root,
         &env::current_exe()?,
-        &format!("probe {id}"),
+        &format!("--disable-ue4ss probe {id}"),
         &vars,
     )?;
     let mut code = 1;
@@ -360,7 +368,7 @@ pub fn launch(root: &Path, id: &str) -> Result<String> {
         checked(GetExitCodeProcess(test.as_raw_handle(), &mut code))?;
     }
     ensure!(code == 0, "Profile write isolation check failed");
-    let args = format!("-UserDir=\"{dir}\" -SaveToUserDir -NoSteam -windowed -LuttCustom={id}");
+    let args = format!("-UserDir=\"{dir}\" -SaveToUserDir -NoSteam -NoSplash -windowed -LuttCustom={id} --ue4ss-path \"{}\"",runtime.join("UE4SS.dll").display());
     let (_process, pid) = spawn_low(child.as_raw_handle(), root, &game, &args, &vars)?;
     file.rewind()?;
     file.set_len(0)?;

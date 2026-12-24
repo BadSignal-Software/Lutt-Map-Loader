@@ -2,10 +2,15 @@ use anyhow::{ensure, Context, Result};
 use std::io::{self, Write};
 
 mod library;
+mod play_runtime;
 mod session;
 fn run() -> Result<()> {
     let exe = std::env::current_exe()?;
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    // The installed UE4SS proxy also sees sibling utility processes.
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--disable-ue4ss") {
+        args.remove(0);
+    }
     if !args.is_empty() {
         return library::command(exe.parent().context("Missing host directory")?, &args);
     }

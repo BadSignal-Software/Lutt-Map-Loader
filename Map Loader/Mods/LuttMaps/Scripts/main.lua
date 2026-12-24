@@ -16,7 +16,7 @@ local function bridge(action,id)
         assert(install:lower():match("/win64$") and not install:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
         command='"'..install:gsub("/","\\")..'\\lutt-bridge.exe"'
     end
-    command=command.." "..action
+    command=command.." --disable-ue4ss "..action
     if id then
         assert(#id==64 and id:match("^%x+$"))
         command=command.." "..id
@@ -194,6 +194,7 @@ end
 local messages={
     start="Opening custom save…",resume="Resuming custom save…",
     ready="Playing in a separate window   •   Pause to return here",
+    unsupported="This level has no direct playable route in this game build",
     blocked="Custom play stopped   •   Save path or level check failed",
     failed="Could not load the map   •   Check the loader and game version",
     done="Returned from the custom game"
@@ -211,7 +212,7 @@ local function checkLaunch()
             watching.state=state
             notice=messages[state]
             dirty=true
-            if state=="done" or state=="failed" or state=="blocked" then watching=nil;return end
+            if state=="unsupported" or state=="done" or state=="failed" or state=="blocked" then watching=nil;return end
         end
     end
     if watching.state~="ready" and watching.ticks>=1800 then
