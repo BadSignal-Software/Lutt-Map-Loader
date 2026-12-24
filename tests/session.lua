@@ -16,14 +16,19 @@ end})
 local sys={GetProjectSavedDirectory=function()return saved end,QuitGame=function()quit=quit+1 end}
 local saves,pops,row,visited,worldReady=0,0
 function obj:RemoveSelfWidgetFromStack()pops=pops+1 end
+local skips,scene,playing,cameraOnly,managerAvailable=0,nil,false,false,false
+local sequence={IsValid=valid,GetFName=function(self)return self end,ToString=function()return scene end}
+local player={IsValid=valid,IsPlaying=function()return playing end,GetSequence=function()return sequence end}
+local manager={IsValid=valid,CurrentSequencePlayer=player,SkipCutscene=function()skips=skips+1 end}
 function FindFirstOf(name)
+    if name=="BP_CinematicManager_C" then return managerAvailable and manager or nil end
     assert(name=="BP_LevelStreamingManager_C")
     return {IsValid=valid,ChangeLevelEvent=function(_,fade,a,b,r)assert(fade and a>=0 and b>=0);travel=travel+1;row=r end}
 end
 
 local gi={IsValid=valid,SaveGame=function()saves=saves+1 end,CurrentUserSave={IsValid=valid,MarkHasVisitedLocation=function(_,v)visited=v end},FastTravel=function(_,v)travel=travel+1;location=v end}
 local helpers={
-    GetPlayerController=function()return {IsValid=valid,Pawn=obj}end,
+    GetPlayerController=function()return {IsValid=valid,Pawn=not cameraOnly and obj or nil}end,
     GetGameInstance=function()gi.CurrentUserSave.CurrentLocation=location;return gi end,
     GetGameplayStatics=function()return {DoesSaveGameExist=valid}end,
     GetKismetSystemLibrary=function()return sys end
@@ -59,7 +64,12 @@ assert(quit==1 and new==0 and resume==0 and edits==0)
 start("new",dir.."/Saved/","Tutorial_Home")
 assert(new==0 and resume==0 and edits==0 and pops==1 and travel==1)
 assert(row=="TutHome_Default" and visited=="TutHome")
-show=nil; for _=1,12 do cb() end
+show=nil; cameraOnly=true;managerAvailable=true
+scene="LS_01a_ArrivingHome";playing=true;cb()
+scene="LS_01b_BarnScene";playing=false;cb()
+assert(skips==0)
+playing=true;cb();cb();assert(skips==1 and not loaded)
+cameraOnly=false;for _=1,12 do cb() end
 assert(not loaded and travel==1)
 worldReady=true
 show=nil
@@ -71,12 +81,16 @@ assert(new==0 and resume==0 and pops==2 and row=="Suburb02_Default" and visited=
 worldReady=true
 show=nil
 for _=1,40 do cb() end
-assert(travel==2 and loaded)
+assert(travel==2 and loaded and skips==1)
 bindings[121]();cb();assert(quit==3 and saves==1)
 start("resume",dir.."/Saved","Tutorial_Home")
 assert(row=="TutHome_Default" and visited=="TutHome" and travel==3)
+player.Sequence=sequence;cb();cb();assert(skips==2)
+playing=false
 start("new",dir.."/Saved","Current")
 assert(row=="TutHome_Default" and travel==4)
+show=nil;worldReady=true;for _=1,610 do cb() end
+playing=true;cb();assert(skips==2)
 start("new",dir.."/Saved","MainMenu")
 assert(new==0 and resume==0 and travel==4 and not loaded and quit==4)
-print("PASS isolated new and resumed direct travel, level readiness, no story handlers, unsupported level, Return and F10")
+print("PASS direct travel, targeted barn skip on fresh and resumed home only, unrelated scenes, Return and F10")

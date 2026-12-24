@@ -45,6 +45,19 @@ local function assertProfile(id)
     local actual=normalize(type(saved)=="string" and saved or saved:ToString())
     assert(actual==expected.."/saved","Unreal did not select the private save directory")
 end
+-- The home level starts the barn conversation independently of the title
+-- cinematic. Let LUTT finish its own camera, audio and input cleanup.
+local function skipBarnIntro()
+    local manager=FindFirstOf("BP_CinematicManager_C")
+    if not valid(manager) then return false end
+    local player=manager.CurrentSequencePlayer
+    if not valid(player) or not player:IsPlaying() then return false end
+    local sequence=player.Sequence
+    if not valid(sequence) then sequence=player:GetSequence() end
+    if not valid(sequence) or sequence:GetFName():ToString()~="LS_01b_BarnScene" then return false end
+    manager:SkipCutscene()
+    return true
+end
 local function button(pause)
     local tree=pause.WidgetTree
     local root=tree.RootWidget
@@ -91,6 +104,7 @@ local function start(id)
     local host,back
     local ticks,ready=0,0
     local saving
+    local barnTicks=route==routes.Tutorial_Home and 600 or 0
     local function quit()
         local pc=helpers.GetPlayerController()
         if not valid(pc) then leave=true;return end
@@ -134,6 +148,18 @@ local function start(id)
             return
         end
         if menu and entered then quit();return end
+        -- A cinematic can own the camera before a playable pawn exists.
+        -- Check only during initial travel in the verified custom process.
+        if barnTicks>0 then
+            barnTicks=barnTicks-1
+            local ok,skipped=pcall(skipBarnIntro)
+            if not ok then
+                print("[LuttMaps] Barn skip unavailable: "..tostring(skipped).."\n")
+            elseif skipped then
+                print("[LuttMaps] Requested skip of LS_01b_BarnScene\n")
+            end
+            if not ok or skipped then barnTicks=0 end
+        end
         if menu then return end
         local pause=visible("Widget_Pause_C")
         if pause then
