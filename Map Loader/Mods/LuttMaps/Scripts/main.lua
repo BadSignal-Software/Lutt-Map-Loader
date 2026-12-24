@@ -1,198 +1,242 @@
-local helpers = require("UEHelpers")
-local function log(s) print("[LuttMaps] "..tostring(s).."\n") end
-local function valid(obj) return obj and obj:IsValid() end
-local function tokens(line)
-    local result={}
-    for token in line:gmatch("%S+") do result[#result+1]=token end
-    return result
-end
-local function decode(pipe)
-    local line=assert(pipe:read("*l"),"No reply from lutt-bridge.exe")
-    local preset,anchor,level,count=line:match("^OK2 ([%w_]+) (%a+) ([%w_]+) (%d+)%s*$")
-    assert(count and tonumber(count)<=8192,line)
-    local lights=tokens(assert(pipe:read("*l")))
-    local sky
-    if lights[1]=="SKY" then
-        assert(#lights==12,"Invalid lighting")
-        sky={}
-        for j=2,12 do sky[j-1]=assert(tonumber(lights[j])) end
-    else assert(lights[1]=="DEFAULT","Bad environment") end
-    local rows={}
-    for i=1,tonumber(count) do
-        local row=tokens(assert(pipe:read("*l"),"Truncated edit list"))
-        assert(#row==15 and row[4]:match("^/[%w_/%.-]+$"),"Invalid edit")
-        local a={action=row[1],kind=row[2],target=row[3],asset=row[4]}
-        for j=5,15 do a[j-4]=assert(tonumber(row[j])) end
-        rows[i]=a
-    end
-    assert(not pipe:read("*l"),"Trailing data")
-    return {preset=preset,anchor=anchor,level=level,sky=sky,rows=rows}
-end
-local function readMap()
-    local source=debug.getinfo(1,"S").source:gsub("^@",""):gsub("\\","/")
-    local root=source:match("^(%a:/.*)/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
+-- Menu-only entry point. Never invoke the world editor or campaign handlers here.
+local source=debug.getinfo(1,"S").source:gsub("^@",""):gsub("\\","/")
+local install=source:match("^(%a:/.*)/[^/]+/[^/]+/[^/]+/[^/]+/[^/]+$")
+local function bridge(action,id)
+    assert(action=="list" or action=="show" or action=="trash")
     local command=[[.\lutt-bridge.exe]]
-    if root then
-        assert(root:lower():match("/win64$") and not root:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
-        command='""'..root:gsub("/","\\")..'\\lutt-bridge.exe""'
+    if install then
+        assert(install:lower():match("/win64$") and not install:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
+        command='"'..install:gsub("/","\\")..'\\lutt-bridge.exe"'
     end
+    command=command.." "..action
+    if id then
+        assert(#id==64 and id:match("^%x+$"))
+        command=command.." "..id
+    end
+    if install then command='"'..command..'"' end
     local pipe=assert(io.popen(command,"r"))
-    local ok,plan=pcall(decode,pipe)
-    local closed=pipe:close()
-    assert(ok,plan)
-    assert(closed,"Map reader failed")
-    return plan
-end
-local ok,plan=pcall(readMap)
-if not ok then log(plan) return end
-log("Loaded "..#plan.rows.." changes for "..plan.level)
-local function attempt(fn,...)
-    local done,err=pcall(fn,...)
-    if not done then log(err) end
-    return done
-end
-local function color(data,index)
-    local function linear(n) n=n/255;return n<=0.04045 and n/12.92 or ((n+0.055)/1.055)^2.4 end
-    return {R=linear(data[index]),G=linear(data[index+1]),B=linear(data[index+2]),A=1}
-end
-local function environment()
-    local data=plan.sky
-    if data then
-        attempt(function()
-            local sky=FindFirstOf("BP_Sky_Sphere_C")
-            if not valid(sky) then return end
-            local mat=sky["Sky material"]
-            if valid(mat) then
-                mat:SetVectorParameterValue(FName("Zenith Color"),color(data,1))
-                mat:SetVectorParameterValue(FName("Horizon color"),color(data,4))
-            end
-        end)
-        attempt(function()
-            local light=FindFirstOf("SkyLightComponent")
-            if valid(light) then light:SetIntensity(data[11]/1000) end
-        end)
-    end
-    if not data and plan.preset=="Original" then return end
-    local fog=FindFirstOf("ExponentialHeightFogComponent")
-    if not valid(fog) then return end
-    if data then
-        fog:SetFogDensity(data[10]/10000)
-        fog:SetFogInscatteringColor(color(data,7))
-    elseif plan.preset=="Twilight" then
-        fog:SetFogDensity(0.018)
-        fog:SetFogInscatteringColor({R=0.22,G=0.19,B=0.42,A=1})
-    elseif plan.preset=="Mist" then
-        fog:SetFogDensity(0.065)
-        fog:SetFogInscatteringColor({R=0.65,G=0.78,B=0.90,A=1})
-    end
-end
-local function resolve(path)
-    local obj=StaticFindObject(path)
-    if not valid(obj) then LoadAsset(path);obj=StaticFindObject(path) end
-    assert(valid(obj),"Unavailable asset "..path)
-    return obj
-end
-local function makeMesh(world,path,p,r)
-    local mesh=resolve(path)
-    assert(mesh:IsA("/Script/Engine.StaticMesh"),"Expected StaticMesh")
-    local actor=world:SpawnActor(resolve("/Script/Engine.StaticMeshActor"),p,r)
-    assert(valid(actor),"Mesh actor spawn failed")
-    local comp=actor.StaticMeshComponent
-    assert(valid(comp),"Missing mesh component")
-    comp:SetMobility(2)
-    assert(comp:SetStaticMesh(mesh)~=false,"SetStaticMesh failed")
-    return actor
-end
-local function original(level,a)
-    local obj=StaticFindObject(level.."."..a.target)
-    assert(valid(obj),"Missing original "..a.target)
-    local expected=a.kind=="mesh" and "/Script/Engine.StaticMeshActor" or a.asset
-    assert(obj:IsA(expected),"Wrong class for "..a.target)
-    if a.kind=="mesh" then
-        local mesh=obj.StaticMeshComponent.StaticMesh
-        assert(valid(mesh) and mesh:GetFullName():match(" (%S+)$")==a.asset,"Mesh changed on "..a.target)
-    end
-    return obj
-end
-local function apply(world,level,base,a)
-    local p={X=base.X+a[1],Y=base.Y+a[2],Z=base.Z+a[3]}
-    local r={Pitch=a[4],Yaw=a[5],Roll=a[6]}
-    local actor
-    if a.action=="spawn" then
-        if a.kind=="mesh" then actor=makeMesh(world,a.asset,p,r)
+    local rows,success={},false
+    for line in pipe:lines() do
+        line=line:gsub("\r$","")
+        if line=="END" or line=="OK" then success=true
         else
-            local cls=resolve(a.asset)
-            assert(cls:IsA("/Script/Engine.BlueprintGeneratedClass"),"Expected Blueprint class")
-            actor=world:SpawnActor(cls,p,r)
+            local key,level,anchor,count,name=line:match("^(%x+) ([%w_]+) (%a+) (%d+) (.+)$")
+            if key and #key==64 then
+                rows[#rows+1]={key=key,level=level,anchor=anchor,count=count,name=name}
+            end
         end
-        assert(valid(actor),"Spawn failed "..a.asset)
+    end
+    assert(pipe:close() and success,"Map library unavailable")
+    table.sort(rows,function(a,b) return a.name==b.name and a.key<b.key or a.name<b.name end)
+    return rows
+end
+
+local function valid(o) return o and o:IsValid() end
+local function color(s,opacity)
+    local function c(i) return (tonumber(s:sub(i,i+1),16)/255)^2.2 end
+    return {R=c(1),G=c(3),B=c(5),A=opacity or 1}
+end
+local function path(w) return (w:GetFullName():gsub("^%S+ ","")) end
+local function resolve(key)
+    if not key then return end
+    local w=StaticFindObject(key)
+    if valid(w) then return w end
+end
+local function short(s,n)
+    if not utf8 then return s end
+    local cut=utf8.offset(s,n+1)
+    return cut and s:sub(1,cut-1).."…" or s
+end
+local navy,blue,mint,gold,cream="152B42","244660","81E2DD","FFD379","FFF7E7"
+local host,launcher,layer,active,confirm,dirty
+local items,buttons,hidden={}, {}, {}
+local selected,notice=1,""
+local function refresh()
+    confirm=false
+    local ok,result=pcall(bridge,"list")
+    items=ok and result or {}
+    notice=ok and "" or "Cannot read maps. Check the loader installation."
+    selected=math.max(1,math.min(selected,#items))
+    dirty=true
+end
+local function close()
+    active,confirm,dirty=false,false,false
+    local w=resolve(layer)
+    if w then w:RemoveFromParent() end
+    for k,v in pairs(hidden) do
+        local obj=resolve(k)
+        if obj and obj:GetVisibility()==2 then obj:SetVisibility(v) end
+    end
+    hidden,buttons,layer={},{},nil
+end
+local function mount(menu)
+    local tree=menu.WidgetTree
+    local root=tree.RootWidget
+    local function new(kind) return StaticConstructObject(StaticFindObject("/Script/UMG."..kind),tree) end
+    local function slot(canvas,w,x,y,width,height,z)
+        local s=canvas:AddChild(w)
+        s:SetAnchors({Minimum={X=x,Y=y},Maximum={X=x+width,Y=y+height}})
+        s:SetOffsets({Left=0,Top=0,Right=0,Bottom=0})
+        s:SetZOrder(z or 1)
+    end
+    local function box(fill,alpha)
+        local w=new("Border")
+        w:SetPadding({Left=0,Top=0,Right=0,Bottom=0})
+        w:SetBrushColor(color(fill,alpha))
+        w:SetVisibility(0)
+        return w
+    end
+    local function label(w,title,size,ink)
+        local t=new("TextBlock")
+        local font=t.Font
+        font.Size=size
+        t:SetText(FText(title))
+        t:SetColorAndOpacity({SpecifiedColor=color(ink),ColorUseRule=0})
+        t:SetJustification(1)
+        t:SetVisibility(3)
+        local fit=new("ScaleBox")
+        fit:SetStretchDirection(1) -- down only
+        fit:SetContent(t)
+        fit:SetVisibility(3)
+        w:SetHorizontalAlignment(2)
+        w:SetVerticalAlignment(2)
+        w:SetContent(fit)
+    end
+    if not resolve(launcher) then
+        local b=box(gold)
+        label(b,"Custom Levels",21,navy)
+        local s=root:AddChild(b)
+        local anchor={X=1,Y=0}
+        s:SetAnchors({Minimum=anchor,Maximum=anchor})
+        s:SetAlignment(anchor)
+        s:SetSize({X=252,Y=64})
+        s:SetPosition({X=-38,Y=36})
+        s:SetZOrder(7000)
+        launcher=path(b)
+    end
+    if not active or not dirty then return end
+    local old=resolve(layer)
+    if old then old:RemoveFromParent() end
+    buttons={}
+    local shade=box("09192B",.93)
+    local canvas=new("CanvasPanel")
+    shade:SetContent(canvas)
+    slot(root,shade,0,0,1,1,7100)
+    layer=path(shade)
+    local function tile(x,y,w,h,fill,title,size,ink,click)
+        local card=box(fill)
+        if title then label(card,title,size,ink) end
+        slot(canvas,card,x,y,w,h,title and 2 or 1)
+        if click then buttons[#buttons+1]={key=path(card),run=click,fill=fill} end
+    end
+    tile(.07,.075,.86,.85,navy)
+    tile(.07,.075,.86,.009,mint)
+    tile(.095,.105,.29,.088,navy,"Custom Levels",36,cream)
+    tile(.404,.124,.105,.05,blue,#items.."  MAPS",15,mint)
+    tile(.652,.112,.114,.068,blue,"Refresh",18,cream,function()refresh()end)
+    tile(.78,.112,.12,.068,cream,"Close",18,navy,close)
+    local start=math.floor((selected-1)/5)*5+1
+    local function choose(i) selected=i;confirm=false;dirty=true;notice="" end
+    for i=start,math.min(start+4,#items) do
+        local entry=items[i]
+        local fill=i==selected and mint or blue
+        tile(.1,.222+(i-start)*.112,.421,.095,fill,short(entry.name,31),21,i==selected and navy or cream,function()choose(i)end)
+    end
+    local item=items[selected]
+    if not item then
+        tile(.12,.36,.76,.105,navy,"No custom levels yet",28,cream)
+        tile(.12,.465,.76,.08,navy,"Open the editor’s Injector and choose Add to library.",18,mint)
     else
-        actor=original(level,a)
-        if a.action=="remove" then
-            -- Keep references held by quest scripts valid for this session.
-            actor:SetActorEnableCollision(false)
-            actor:SetActorHiddenInGame(true)
-            return
+        tile(.544,.222,.355,.543,blue)
+        tile(.562,.248,.319,.079,blue,short(item.name,24),24,cream)
+        tile(.562,.335,.319,.061,blue,short(item.level,24).."   /   "..item.anchor,16,mint)
+        tile(.562,.397,.319,.05,blue,item.count.." changes   •   "..item.key:sub(1,8),14,cream)
+        if confirm then
+            tile(.562,.485,.319,.069,blue,"Move this map to Trash?",19,gold)
+            tile(.567,.588,.145,.091,cream,"Cancel",17,navy,function()choose(selected)end)
+            tile(.726,.588,.148,.091,"F69691","Delete map",17,navy,function()
+                local ok=pcall(bridge,"trash",item.key)
+                refresh()
+                notice=ok and "Moved to maps/Trash" or "Delete failed. Check the refreshed list."
+            end)
+        else
+            tile(.567,.472,.307,.08,"425970","Play   •   Coming soon",19,"CCDAE3")
+            tile(.56,.555,.322,.05,blue,"Separate save support is pending.",14,cream)
+            tile(.567,.627,.196,.087,gold,"Show in folder",16,navy,function()
+                notice=pcall(bridge,"show",item.key) and "Opened in Explorer" or "File unavailable. Refresh the list."
+                dirty=true
+            end)
+            tile(.775,.627,.099,.087,"F69691","Delete",16,navy,function()confirm=true;dirty=true end)
         end
-        if valid(actor.RootComponent) then actor.RootComponent:SetMobility(2) end
-        assert(actor:K2_SetActorLocationAndRotation(p,r,false,{},true)~=false,"Could not move "..a.target)
+        if start>1 then tile(.1,.795,.105,.06,blue,"Previous",15,cream,function()choose(start-5)end) end
+        tile(.215,.795,.18,.06,navy,"Page "..math.ceil(selected/5).." of "..math.ceil(#items/5),15,mint)
+        if start+5<=#items then tile(.416,.795,.105,.06,blue,"Next",15,cream,function()choose(start+5)end) end
     end
-    actor:SetActorScale3D({X=a[7],Y=a[8],Z=a[9]})
-    actor:SetActorEnableCollision(a[10]==1)
-    actor:SetActorHiddenInGame(a[11]==1)
+    tile(.1,.863,.8,.042,navy,notice~="" and notice or "Local library   •   Campaign saves are untouched",14,cream)
+    dirty=false
 end
-local function findLevel()
-    if plan.level=="Current" then return "" end
-    local path="/Game/Levels/"..plan.level.."."..plan.level..":PersistentLevel"
-    if valid(StaticFindObject(path)) then return path end
-    return nil
-end
-local lastWorld,base,nextEdit,level,failed,landable
-local function tick()
-    local controller=helpers.GetPlayerController()
-    if not valid(controller) or not valid(controller.Pawn) then return end
-    local pawn=controller.Pawn
-    local world=controller:GetWorld()
-    if not valid(world) then return end
-    local id=world:GetAddress()
-    if id~=lastWorld then
-        level=findLevel()
-        if not level then return end
-        base={X=0,Y=0,Z=0}
-        if plan.anchor~="World" then
-            local p=pawn:K2_GetActorLocation()
-            base={X=p.X,Y=p.Y,Z=p.Z}
-            if plan.anchor=="Island" then base.Z=base.Z+15000
-            elseif valid(pawn.CapsuleComponent) then base.Z=base.Z-pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() end
-        end
-        lastWorld,nextEdit,failed,landable=id,1,0,false
-        attempt(environment)
-    end
-    if nextEdit>#plan.rows then return end
-    for i=nextEdit,math.min(nextEdit+15,#plan.rows) do
-        local a=plan.rows[i]
-        nextEdit=i+1
-        if not attempt(apply,world,level,base,a) then failed=failed+1
-        elseif a.asset=="/Engine/BasicShapes/Cube.Cube" and a[10]==1 and a[11]==0 and
-            a[4]==0 and a[6]==0 and math.abs(a[1])+math.abs(a[2])+55<50*math.min(math.abs(a[7]),math.abs(a[8])) and
-            math.abs(a[3]+50*math.abs(a[9]))<=1 then landable=true end
-    end
-    if nextEdit>#plan.rows then
-        log("Applied "..(#plan.rows-failed).." changes. Failed: "..failed)
-        if plan.anchor=="Island" then
-            if landable and failed==0 then
-                local h=valid(pawn.CapsuleComponent) and pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() or 100
-                local moved=pawn:K2_TeleportTo({X=base.X,Y=base.Y,Z=base.Z+h+5},pawn:K2_GetActorRotation())
-                if moved==false then log("Island start blocked") end
-            else log("No safe island start, keeping the player in place") end
+local function tick(key)
+    local menu
+    local all=FindAllOf("W_MainMenu_C") or {}
+    for i=#all,1,-1 do
+        local w=all[i]
+        if valid(w) and not w:GetFName():ToString():match("^Default__") and w:IsVisible() then
+            local ok,enabled=pcall(function()return w:IsActivated()end)
+            if not ok or enabled~=false then menu=w;break end
         end
     end
+    if not menu or host~=path(menu) then
+        close()
+        local previous=resolve(launcher)
+        if previous then previous:RemoveFromParent() end
+        launcher=nil
+        host=menu and path(menu) or nil
+    end
+    if not menu then return end
+    if not launcher then mount(menu) end
+    if key=="escape" and active then close();return end
+    if not active then
+        local launch=resolve(launcher)
+        if not launch then launcher=nil;return end
+        local over=launch:IsHovered()
+        launch:SetBrushColor(color(over and cream or gold))
+        if not over or key~="click" then return end
+        local root=menu.WidgetTree.RootWidget
+        for i=0,root:GetChildrenCount()-1 do
+            local w=root:GetChildAt(i)
+            if w:GetClass():GetFName():ToString()=="UI_LUTT_Button_Generic_C" or path(w)==launcher then
+                hidden[path(w)]=w:GetVisibility()
+                w:SetVisibility(2)
+            end
+        end
+        active=true;refresh()
+    else
+        for _,b in ipairs(buttons) do
+            local w=resolve(b.key)
+            if w then
+                local over=w:IsHovered()
+                if over and key=="click" then b.run();break end
+                if over~=b.over then w:SetRenderOpacity(over and .78 or 1);b.over=over end
+            end
+        end
+    end
+    if dirty then mount(menu) end
 end
-local queued=false
-LoopAsync(250,function()
-    if not queued then
-        queued=true
-        ExecuteInGameThread(function()attempt(tick);queued=false end)
+local input,pending,lastError
+RegisterKeyBind(Key.LEFT_MOUSE_BUTTON or 1,function() input="click" end)
+RegisterKeyBind(Key.ESCAPE or 27,function() input="escape" end)
+LoopAsync(100,function()
+    if not pending then
+        pending=true
+        ExecuteInGameThread(function()
+            local key=input;input=nil
+            local success,err=pcall(tick,key)
+            if not success then
+                pcall(close)
+                if lastError~=err then print("[LuttMaps] "..tostring(err).."\n");lastError=err end
+            end
+            pending=false
+        end)
     end
     return false
 end)

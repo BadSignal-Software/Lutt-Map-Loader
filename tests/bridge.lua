@@ -36,7 +36,7 @@ function StaticFindObject(name)
     return {name=name,IsValid=valid,IsA=valid}
 end
 io.popen=function()return {read=function()return table.remove(rows,1)end,close=valid}end
-local script="Map Loader/Mods/LuttMaps/Scripts/main.lua"
+local script="Map Loader/Mods/LuttMaps/Scripts/runtime.lua"
 rows={"ERROR Checksum mismatch"};dofile(script);assert(not queue)
 rows={"OK2 Lighting_Suburb02Evening World Suburb02 19","SKY 120 94 23 44 123 88 100 102 222 400 600",
   "edit mesh StaticMeshActor_1 "..model.." 100 200 300 5 90 15 1 1.5 2 1 0",

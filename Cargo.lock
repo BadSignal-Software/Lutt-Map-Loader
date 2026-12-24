@@ -91,6 +91,7 @@ dependencies = [
  "anyhow",
  "libloading",
  "luttmap",
+ "sha2",
 ]
 
 [[package]]

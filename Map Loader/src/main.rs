@@ -1,8 +1,13 @@
 use anyhow::{ensure, Context, Result};
 use std::io::{self, Write};
 
+mod library;
 fn run() -> Result<()> {
     let exe = std::env::current_exe()?;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return library::command(exe.parent().context("Missing host directory")?, &args);
+    }
     let dll = exe
         .parent()
         .context("No Win64 directory")?
