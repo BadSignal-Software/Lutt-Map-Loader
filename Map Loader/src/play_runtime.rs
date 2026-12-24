@@ -67,19 +67,35 @@ fn plain(path: &Path) -> Result<()> {
 }
 fn settings(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut output = String::new();
+    let mut overrides = false;
     for line in std::str::from_utf8(bytes)?
         .trim_start_matches('\u{feff}')
         .lines()
     {
+        // UE4SS rejects empty sections, even if they contain comments.
+        // Reset the private runtime to its own defaults, leaving real keys
+        // in the section even when the source only had +ModsFolderPaths.
+        if line.trim_start().starts_with('[') {
+            overrides = line.trim().eq_ignore_ascii_case("[Overrides]");
+            if overrides {
+                output.push_str("[Overrides]\r\nModsFolderPath =\r\nControllingModsTxt =\r\n");
+                continue;
+            }
+        }
+        if overrides {
+            continue;
+        }
         if let Some((key, _)) = line.split_once('=') {
             match key
                 .trim()
-                .trim_start_matches('+')
+                .trim_start_matches(['+', '-'])
                 .to_ascii_lowercase()
                 .as_str()
             {
-                "modsfolderpath" | "modsfolderpaths" | "controllingmodstxt" | "outputpath" => {
-                    continue
+                "modsfolderpath" | "modsfolderpaths" | "controllingmodstxt" => continue,
+                "outputpath" => {
+                    output.push_str("OutputPath =\r\n");
+                    continue;
                 }
                 "usecache"
                 | "enablehotreloadsystem"
@@ -87,14 +103,14 @@ fn settings(bytes: &[u8]) -> Result<Vec<u8>> {
                 | "consoleenabled"
                 | "guiconsoleenabled" => {
                     output.push_str(key.trim());
-                    output.push_str(" = 0\n");
+                    output.push_str(" = 0\r\n");
                     continue;
                 }
                 _ => {}
             }
         }
         output.push_str(line);
-        output.push('\n');
+        output.push_str("\r\n");
     }
     Ok(output.into_bytes())
 }
@@ -177,4 +193,23 @@ pub fn probe(root: &Path) -> Result<()> {
         .open(log)
         .context("Cannot write private UE4SS log")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_settings_keep_nonempty_sections_without_external_mods() {
+        for keys in [
+            "ModsFolderPath =\nControllingModsTxt =",
+            "; No override",
+            " +ModsFolderPaths = external\n-ModsFolderPaths = other",
+        ] {
+            let input=format!("[Overrides]\n{keys}\n[General]\nUseCache = 1\n[UHTHeaderGenerator]\nOutputPath = shared\n");
+            let private = settings(input.as_bytes()).unwrap();
+            assert_eq!(String::from_utf8(private).unwrap(),
+                "[Overrides]\r\nModsFolderPath =\r\nControllingModsTxt =\r\n[General]\r\nUseCache = 0\r\n[UHTHeaderGenerator]\r\nOutputPath =\r\n");
+        }
+    }
 }
