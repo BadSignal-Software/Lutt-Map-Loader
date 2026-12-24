@@ -173,7 +173,7 @@ local function mount(menu)
         else
             tile(.567,.472,.307,.08,mint,"Play",21,navy,function()
                 local ok,err=pcall(bridge,"play",item.key)
-                notice=ok and "Opening a separate game window   •   Pause to return here" or
+                notice=ok and "Starting isolated session   •   Your level should load automatically" or
                     ("Launch blocked   •   "..short(tostring(err):gsub("^.-:%d+: ",""),98))
                 dirty=true
             end)
@@ -192,7 +192,10 @@ local function mount(menu)
     dirty=false
 end
 local messages={
-    start="Opening custom save…",resume="Resuming custom save…",
+    boot="Map script started   •   Waiting for the game menu…",
+    profile="Waiting for the game to load the private profile…",
+    streamer="Waiting for the level streaming manager…",
+    start="Loading your custom level…",resume="Loading your saved custom level…",
     ready="Playing in a separate window   •   Pause to return here",
     unsupported="This level has no direct playable route in this game build",
     blocked="Custom play stopped   •   Save path or level check failed",
@@ -214,6 +217,10 @@ local function checkLaunch()
             dirty=true
             if state=="unsupported" or state=="done" or state=="failed" or state=="blocked" then watching=nil;return end
         end
+    end
+    if not watching.state and watching.ticks==400 then
+        notice="No map script response   •   If the new window stays on the menu, close it and update LuttMaps."
+        dirty=true
     end
     if watching.state~="ready" and watching.ticks>=1800 then
         watching=nil

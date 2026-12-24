@@ -86,6 +86,7 @@ local function start(id)
         local f=io.open(os.getenv("LUTT_CUSTOM_DIR").."/session.txt","w")
         if f then f:write(run.." "..state);f:close();last=state end
     end
+    report("boot")
     local queued,click,leave,closed,started,entered=false
     local host,back
     local ticks,ready=0,0
@@ -113,7 +114,8 @@ local function start(id)
             if not route then report("unsupported");error("No direct playable route for "..level) end
             local gi=helpers.GetGameInstance()
             local streamer=FindFirstOf("BP_LevelStreamingManager_C")
-            if not valid(gi) or not valid(gi.CurrentUserSave) or not valid(streamer) then return end
+            if not valid(gi) or not valid(gi.CurrentUserSave) then report("profile");return end
+            if not valid(streamer) then report("streamer");return end
             local mode=os.getenv("LUTT_CUSTOM_MODE")
             assert(mode=="new" or mode=="resume","Missing profile mode")
             if mode=="resume" then
