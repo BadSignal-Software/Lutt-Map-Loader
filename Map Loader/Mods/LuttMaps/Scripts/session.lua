@@ -90,8 +90,10 @@ local function start(id)
     -- The DLL plan is available only after the bridge validates the inherited
     -- low-integrity token and independently reconstructs this exact profile.
     local level,anchor=runtime.load(id)
-    local route=routes[level]
-    local required=level=="Current" and "Tutorial_Home" or level
+    -- Islands need a host without the tutorial's delayed cinematic and pawn reset.
+    local island=level=="Current" and anchor=="Island"
+    local route=island and routes.Suburb02 or routes[level]
+    local required=island and "Suburb02" or (level=="Current" and "Tutorial_Home" or level)
     local run=os.getenv("LUTT_CUSTOM_RUN")
     local last
     local function report(state)
@@ -100,7 +102,8 @@ local function start(id)
         if f then f:write(run.." "..state);f:close();last=state end
     end
     report("boot")
-    local queued,click,leave,closed,started,entered=false
+    local click,leave,closed,started,entered
+    local timer,updating
     local host,back
     local ticks,ready=0,0
     local saving
@@ -108,9 +111,14 @@ local function start(id)
     local function quit()
         local pc=helpers.GetPlayerController()
         if not valid(pc) then leave=true;return end
-        helpers.GetKismetSystemLibrary():QuitGame(pc,pc,0,false)
-        if last~="failed" and last~="blocked" and last~="unsupported" then report("done") end
+        local system=helpers.GetKismetSystemLibrary()
         closed=true
+        if timer and type(CancelDelayedAction)=="function" then
+            pcall(CancelDelayedAction,timer)
+            timer=nil
+        end
+        if last~="failed" and last~="blocked" and last~="unsupported" then report("done") end
+        system:QuitGame(pc,pc,0,false)
     end
     local function tick(clicked)
         if leave then quit();return end
@@ -191,27 +199,45 @@ local function start(id)
         if not valid(StaticFindObject(path)) then ready=0;return end
         entered=true
         ready=ready+1
-        if ready<3 then return end
+        if ready<(island and 15 or 3) then return end
         assertProfile(id)
         runtime.update()
         if runtime.loaded() then report("ready") end
     end
     RegisterKeyBind(Key.LEFT_MOUSE_BUTTON or 1,function()click=true end)
     RegisterKeyBind(Key.F10 or 121,function()leave=true end)
+    -- All world access, including post-load fall recovery, shares one timer.
+    -- Never schedule another action from a tick or run a second movement loop.
+    local function update()
+        if closed or updating then return end
+        updating=true
+        local pressed=click
+        click=false
+        local ok,err=pcall(tick,pressed)
+        updating=false
+        if not ok then
+            leave=true
+            print("[LuttMaps] Custom session stopped: "..tostring(err).."\n")
+            if last~="unsupported" then pcall(report,started and "failed" or "blocked") end
+        end
+    end
+    if type(LoopInGameThreadWithDelay)=="function" then
+        timer=LoopInGameThreadWithDelay(150,update)
+        return
+    end
+
+    -- Older UE4SS releases only have the asynchronous scheduler. Reuse the
+    -- callback and keep at most one request in flight, even during long loads.
+    local queued=false
+    local function dispatch()
+        update()
+        queued=false
+    end
     LoopAsync(150,function()
         if closed then return true end
         if not queued then
             queued=true
-            ExecuteInGameThread(function()
-                local pressed=click;click=false
-                local ok,err=pcall(tick,pressed)
-                if not ok then
-                    print("[LuttMaps] Custom session stopped: "..tostring(err).."\n")
-                    if last~="unsupported" then pcall(report,started and "failed" or "blocked") end
-                    leave=true
-                end
-                queued=false
-            end)
+            ExecuteInGameThread(dispatch)
         end
         return false
     end)

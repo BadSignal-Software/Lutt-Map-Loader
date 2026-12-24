@@ -15,6 +15,9 @@ surfaces.Dirt=surfaces.Grass
 local materials={}
 local function decode(pipe)
     local line=assert(pipe:read("*l"),"No reply from lutt-bridge.exe")
+    local spawn
+    local prefix,x,y,z=line:match("^(OK2 .+) START (%-?%d+) (%-?%d+) (%-?%d+)%s*$")
+    if prefix then line=prefix;spawn={X=tonumber(x),Y=tonumber(y),Z=tonumber(z)} end
     local preset,anchor,level,count=line:match("^OK2 ([%w_]+) (%a+) ([%w_]+) (%d+)%s*$")
     assert(count and tonumber(count)<=8192,line)
     local lights=tokens(assert(pipe:read("*l")))
@@ -34,7 +37,7 @@ local function decode(pipe)
         rows[i]=a
     end
     assert(not pipe:read("*l"),"Trailing data")
-    return {preset=preset,anchor=anchor,level=level,sky=sky,rows=rows}
+    return {preset=preset,anchor=anchor,level=level,sky=sky,rows=rows,spawn=spawn}
 end
 local function readMap(id)
     assert(#id==64 and id:match("^%x+$"))
@@ -179,6 +182,28 @@ local function findLevel(world)
     return nil
 end
 local lastWorld,base,nextEdit,level,failed,landable
+local respawn,lowest,retry
+local function placeBean(pawn,dest)
+    if pawn:K2_TeleportTo(dest,pawn:K2_GetActorRotation())==false then return false end
+    if valid(pawn.CharacterMovement) then pawn.CharacterMovement:StopMovementImmediately() end
+    return true
+end
+local function supportsStart(a,start)
+    if a.asset~="/Engine/BasicShapes/Cube.Cube" or a.action=="remove" or a[10]~=1 or a[11]~=0 then return false end
+    local half=50*math.abs(a[9])
+    if a.surface then
+        -- Tangent tiles are rotated about their top centre. Compare that point
+        -- to the editor's selected sample, not to the cube's displaced pivot.
+        local p,r=math.rad(a[4]),math.rad(a[6])
+        return math.abs(a[1]-half*math.sin(p)*math.cos(r)-start.X)<1 and
+            math.abs(a[2]+half*math.sin(r)-start.Y)<1 and
+            math.abs(a[3]+half*math.cos(p)*math.cos(r)-start.Z)<1
+    end
+    local dx,dy,yaw=start.X-a[1],start.Y-a[2],math.rad(a[5])
+    return a[4]==0 and a[6]==0 and math.abs(a[3]+half-start.Z)<=1 and
+        math.abs(dx*math.cos(yaw)+dy*math.sin(yaw))+55<50*math.abs(a[7]) and
+        math.abs(dy*math.cos(yaw)-dx*math.sin(yaw))+55<50*math.abs(a[8])
+end
 local function tick()
     local controller=helpers.GetPlayerController()
     if not valid(controller) or not valid(controller.Pawn) then return end
@@ -197,25 +222,44 @@ local function tick()
             elseif valid(pawn.CapsuleComponent) then base.Z=base.Z-pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() end
         end
         materials={}
+        respawn,lowest,retry=nil,math.huge,0
         lastWorld,nextEdit,failed,landable=id,1,0,false
         attempt(environment)
     end
-    if nextEdit>#plan.rows then return end
+    if nextEdit>#plan.rows then
+        -- Keep island recovery separate from named levels, whose original
+        -- terrain can legitimately extend below the custom edits.
+        if respawn and retry>0 then retry=retry-1
+        elseif respawn and pawn:K2_GetActorLocation().Z < base.Z+lowest-250 then
+            retry=12
+            if placeBean(pawn,respawn) then log("Returned Bean to the island after a fall") end
+        end
+        return
+    end
+    local start=plan.spawn or {X=0,Y=0,Z=0}
     for i=nextEdit,math.min(nextEdit+15,#plan.rows) do
         local a=plan.rows[i]
         nextEdit=i+1
         if not attempt(apply,world,level,base,a) then failed=failed+1
-        elseif a.asset=="/Engine/BasicShapes/Cube.Cube" and a[10]==1 and a[11]==0 and
-            a[4]==0 and a[6]==0 and math.abs(a[1])+math.abs(a[2])+55<50*math.min(math.abs(a[7]),math.abs(a[8])) and
-            math.abs(a[3]+50*math.abs(a[9]))<=1 then landable=true end
+        elseif a.asset=="/Engine/BasicShapes/Cube.Cube" and a.action~="remove" and a[10]==1 and a[11]==0 then
+            lowest=math.min(lowest,a[3]-50*math.abs(a[9]))
+            if supportsStart(a,start) then landable=true end
+        end
     end
     if nextEdit>#plan.rows then
+        -- Components now own the materials. Don't hold Lua wrappers through
+        -- streaming, garbage collection or a subsequent world change.
+        materials={}
         log("Applied "..(#plan.rows-failed).." changes. Failed: "..failed)
-        if plan.anchor=="Island" then
-            if landable and failed==0 then
+        if plan.anchor=="Island" or plan.spawn then
+            if (landable or plan.anchor~="Island") and failed==0 then
                 local h=valid(pawn.CapsuleComponent) and pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() or 100
-                local moved=pawn:K2_TeleportTo({X=base.X,Y=base.Y,Z=base.Z+h+5},pawn:K2_GetActorRotation())
-                if moved==false then log("Island start blocked") end
+                local dest={X=base.X+start.X,Y=base.Y+start.Y,Z=base.Z+start.Z+h+10}
+                if not placeBean(pawn,dest) then log("Bean start blocked")
+                else
+                    if plan.anchor=="Island" then respawn=dest end
+                    log(("Bean start %.0f %.0f %.0f"):format(start.X,start.Y,start.Z))
+                end
             else log("No safe island start, keeping the player in place") end
         end
     end
@@ -223,7 +267,8 @@ end
 return {
     load=function(id)
         plan=readMap(id)
-        lastWorld=nil
+        lastWorld,respawn=nil,nil
+        materials={}
         log("Loaded "..#plan.rows.." changes for "..plan.level)
         return plan.level,plan.anchor
     end,

@@ -2,6 +2,20 @@ local key=string.rep("a",64)
 local dir="D:/Win64/maps/Profiles/"..key
 local saved,mode,show,cb,bindings,level,loaded,location
 local new,resume,quit,edits,travel=0,0,0,0,0
+local timers,cancelled,nested=0,0,false
+local fallback=arg and arg[1]=="legacy"
+if not fallback then
+    function LoopInGameThreadWithDelay(delay,fn)
+        assert(delay==150)
+        timers=timers+1;cb=fn
+        return timers
+    end
+    function CancelDelayedAction(handle)
+        assert(handle==timers)
+        cancelled=cancelled+1
+        return true
+    end
+end
 local valid=function()return true end
 local obj={IsValid=valid,IsVisible=valid,IsActivated=valid}
 function obj:GetFName()return self end
@@ -35,14 +49,18 @@ local helpers={
 }
 package.preload.UEHelpers=function()return helpers end
 package.preload.runtime=function()return {
-    load=function(id)assert(id==key);return level end,
-    update=function()edits=edits+1;loaded=true end,loaded=function()return loaded end
+    load=function(id)assert(id==key);return level,level=="Current" and "Island" or "World" end,
+    update=function()edits=edits+1;loaded=true;if nested then nested=false;cb() end end,loaded=function()return loaded end
 }end
 os.getenv=function(k)return ({LUTT_CUSTOM_DIR=dir,LUTT_CUSTOM_MODE=mode,LUTT_CUSTOM_ID=key})[k] end
 function FindAllOf(class)return show==class and {obj} or {}end
 function RegisterKeyBind(code,f)bindings[code]=f end
-function LoopAsync(_,f)cb=f end
-function ExecuteInGameThread(f)f()end
+local pending
+function LoopAsync(_,f)assert(fallback);cb=f end
+function ExecuteInGameThread(f)
+    assert(fallback)
+    if pending then assert(pending==true);pending=f else f() end
+end
 Key={}
 function FName(name)return name end
 FText=FName
@@ -88,9 +106,28 @@ assert(row=="TutHome_Default" and visited=="TutHome" and travel==3)
 player.Sequence=sequence;cb();cb();assert(skips==2)
 playing=false
 start("new",dir.."/Saved","Current")
-assert(row=="TutHome_Default" and travel==4)
-show=nil;worldReady=true;for _=1,610 do cb() end
+assert(row=="Suburb02_Default" and visited=="Suburb02" and travel==4)
+show=nil;worldReady=true;for _=1,610 do cb() end;assert(loaded)
 playing=true;cb();assert(skips==2)
+local old=edits
+nested=true;cb();assert(edits==old+1)
+if fallback then
+    pending=true
+    for _=1,30 do cb() end
+    local fn=pending;pending=nil;fn()
+    assert(edits==old+2)
+else
+    assert(timers==5 and cancelled==3)
+end
+old=edits
+for _=1,10000 do cb() end
+assert(edits==old+10000)
+bindings[121]();cb()
+assert(quit==4 and saves==1)
+for _=1,100 do cb() end
+assert(edits==old+10000 and quit==4)
+if not fallback then assert(cancelled==4) end
 start("new",dir.."/Saved","MainMenu")
-assert(new==0 and resume==0 and travel==4 and not loaded and quit==4)
+assert(new==0 and resume==0 and travel==4 and not loaded and quit==5)
+print("PASS "..(fallback and "legacy" or "game-thread").." single timer, re-entry, 10000 ticks and shutdown")
 print("PASS direct travel, targeted barn skip on fresh and resumed home only, unrelated scenes, Return and F10")

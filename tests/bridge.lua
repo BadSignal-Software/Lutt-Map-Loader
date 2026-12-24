@@ -56,7 +56,7 @@ assert(npc.hidden and not npc.collision)
 queue();queue();assert(#calls==17)
 worldId=2;queue();assert(#calls==31)
 rows={"OK2 Original Island Current 1","DEFAULT","spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -50 0 0 0 20 20 1 1 0"}
-load();queue();assert(#calls==32 and calls[32].StaticMeshComponent.mesh and pawn.landed.Z==15109)
+load();queue();assert(#calls==32 and calls[32].StaticMeshComponent.mesh and pawn.landed.Z==15114)
 pawn.landed=nil
 rows={"OK2 Original Island Current 1","DEFAULT","spawn mesh - /Engine/BasicShapes/Cube.Cube 0 0 -50 0 0 0 20 20 1 0 0"}
 load();queue();assert(not pawn.landed)
@@ -70,5 +70,14 @@ assert(pawn.landed and calls[#calls-3].StaticMeshComponent.material.BaseColor:fi
 assert(calls[#calls-2].StaticMeshComponent.material.name:find("MI_Snow_Master"))
 assert(calls[#calls-1].StaticMeshComponent.material.name:find("MI_grass_NoSnow"))
 assert(calls[#calls].StaticMeshComponent.material.name:find("M_Asphalt_NoSnow"))
+local selected="spawn mesh - /Engine/BasicShapes/Cube.Cube 800 -400 -160 0 0 0 4 4 3.2 1 0 Road"
+rows={"OK2 Original Island Current 1 START 800 -400 0","DEFAULT",selected}
+load();queue();assert(pawn.landed.X==802 and pawn.landed.Y==-397 and pawn.landed.Z==15114)
+pawn.landed=nil
+queue();assert(pawn.landed and pawn.landed.X==802)
+pawn.landed=nil
+rows={"OK2 Original Island Current 1 START 0 0 0","DEFAULT",selected}
+load();queue();assert(not pawn.landed)
+print("PASS selected spawn, recovery and unsupported start")
 print("PASS landscape, dirt, grass, snow, road and landing")
 print("PASS level gating, edits, removal, fog, batching, spawning, world travel and island floor check")

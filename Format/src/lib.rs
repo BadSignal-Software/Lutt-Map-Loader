@@ -11,6 +11,7 @@ pub struct Map {
     pub environment: Environment,
     pub actors: Vec<Actor>,
     pub landscape: Option<Landscape>,
+    pub spawn: Option<[i32; 3]>,
 }
 pub const SIDE: usize = 25;
 pub const CELLS: usize = SIDE * SIDE;
@@ -107,6 +108,12 @@ fn validate(map: &Map) -> Result<()> {
         ensure!(
             s[..9].iter().all(|n| *n <= 255) && s[9..].iter().all(|n| *n <= 10000),
             "Invalid sky"
+        );
+    }
+    if let Some(start) = map.spawn {
+        ensure!(
+            start.iter().all(|v| v.unsigned_abs() <= 2_000_000),
+            "Invalid spawn point"
         );
     }
     if let Some(l) = &map.landscape {
