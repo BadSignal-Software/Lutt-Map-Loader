@@ -57,7 +57,7 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
                 id,
                 map.environment.level,
                 map.environment.anchor,
-                map.actors.len(),
+                map.edit_count(),
                 map.meta.name
             );
         } else if args[1] == id {

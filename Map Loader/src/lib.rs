@@ -11,13 +11,13 @@ fn plan() -> Result<String> {
     render(map)
 }
 fn render(map: luttmap::Map) -> Result<String> {
-    let env = map.environment;
+    let env = &map.environment;
     let mut out = format!(
         "OK2 {} {} {} {}\n",
         env.preset,
         env.anchor,
         env.level,
-        map.actors.len()
+        map.edit_count()
     );
     if let Some(sky) = env.sky {
         out.push_str("SKY");
@@ -27,6 +27,9 @@ fn render(map: luttmap::Map) -> Result<String> {
         out.push('\n');
     } else {
         out.push_str("DEFAULT\n");
+    }
+    if let Some(ground) = &map.landscape {
+        render_landscape(ground, &mut out)?;
     }
     for a in map.actors {
         let kind = if luttmap::mesh(&a.asset) {
@@ -60,6 +63,30 @@ fn render(map: luttmap::Map) -> Result<String> {
         )?;
     }
     Ok(out)
+}
+
+// Match Landscape.Tile in Studio. Tilt about the top centre so the sample height
+// remains fixed. Extend the sides to cover the horizontal footprint on slopes.
+fn render_landscape(l: &luttmap::Landscape, out: &mut String) -> Result<()> {
+    const N: i32 = luttmap::SIDE as i32;
+    let size = f64::from(l.size);
+    let height =
+        |x: i32, y: i32| f64::from(l.heights[(x.clamp(0, N - 1) + N * y.clamp(0, N - 1)) as usize]);
+    let slope = |delta: f64| (delta / (2. * size)).clamp(-0.65, 0.65);
+    for i in 0..luttmap::CELLS {
+        let (x, y) = (i as i32 % N, i as i32 / N);
+        let p = slope(height(x + 1, y) - height(x - 1, y)).atan();
+        let r = -(slope(height(x, y + 1) - height(x, y - 1)) * p.cos()).atan();
+        let half = size * 0.4;
+        let px = f64::from(l.origin[0] + (x - N / 2) * l.size) + half * p.sin() * r.cos();
+        let py = f64::from(l.origin[1] + (y - N / 2) * l.size) - half * r.sin();
+        let pz = f64::from(l.origin[2]) + height(x, y) - half * p.cos() * r.cos();
+        let sx = size * (1. + (p.sin() * r.tan()).abs()) / p.cos() / 100.;
+        let sy = size / r.cos() / 100.;
+        let material = if l.snow[i] { "Snow" } else { &l.paint[i] };
+        writeln!(out, "spawn mesh - /Engine/BasicShapes/Cube.Cube {px:.4} {py:.4} {pz:.4} {:.5} 0 {:.5} {sx:.6} {sy:.6} {:.6} 1 0 {material}", p.to_degrees(), r.to_degrees(), size * 0.008)?;
+    }
+    Ok(())
 }
 
 /// Returns the plan length or the negated error length. Zero indicates missing output storage.

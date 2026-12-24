@@ -10,6 +10,23 @@ pub struct Map {
     pub meta: Meta,
     pub environment: Environment,
     pub actors: Vec<Actor>,
+    pub landscape: Option<Landscape>,
+}
+pub const SIDE: usize = 25;
+pub const CELLS: usize = SIDE * SIDE;
+impl Map {
+    pub fn edit_count(&self) -> usize {
+        self.actors.len() + self.landscape.as_ref().map_or(0, |_| CELLS)
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Landscape {
+    pub origin: [i32; 3],
+    pub size: i32,
+    pub heights: Vec<i32>,
+    pub paint: Vec<String>,
+    pub snow: Vec<bool>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,7 +109,33 @@ fn validate(map: &Map) -> Result<()> {
             "Invalid sky"
         );
     }
-    ensure!(map.actors.len() <= 8192, "Too many edits");
+    if let Some(l) = &map.landscape {
+        ensure!(
+            matches!(l.size, 200 | 400 | 800)
+                && l.origin.iter().all(|v| v.unsigned_abs() <= 1_970_000)
+                && l.heights.len() == CELLS
+                && l.heights.iter().all(|v| v.unsigned_abs() <= 5000)
+                && l.paint.len() == CELLS
+                && l.paint
+                    .iter()
+                    .all(|p| matches!(p.as_str(), "Grass" | "Dirt" | "Road"))
+                && l.snow.len() == CELLS,
+            "Invalid landscape"
+        );
+        if env.anchor == "Island" {
+            ensure!(
+                l.origin == [0; 3]
+                    && l.heights
+                        .iter()
+                        .enumerate()
+                        .all(|(i, h)| (i % SIDE).abs_diff(SIDE / 2) > 1
+                            || (i / SIDE).abs_diff(SIDE / 2) > 1
+                            || *h == 0),
+                "Island landing must be flat and centred"
+            );
+        }
+    }
+    ensure!(map.edit_count() <= 8192, "Too many edits");
     #[derive(Deserialize)]
     struct Entry {
         asset: String,

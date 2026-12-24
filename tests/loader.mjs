@@ -33,3 +33,15 @@ project.actors[0].target='WorldSettings_1'
 check(file(project),/target/)
 if(process.argv[2])check(fs.readFileSync(process.argv[2]),/OK2 /,0)
 console.log("PASS DLL and host")
+
+const landscape={origin:[0,0,0],size:400,heights:Array(625).fill(0),snow:Array(625).fill(false),paint:Array(625).fill('Grass')}
+const island={...project,environment:{level:'Current',anchor:'Island',preset:'Original'},actors:[],landscape}
+landscape.heights[3]=100
+landscape.snow[1]=true
+landscape.paint[1]='Road'
+landscape.paint[5]='Dirt'
+check(file(island),/^OK2 Original Island Current 625\s+DEFAULT\s+.* Grass\s+.* Snow\s+.* 7\.12502 0 .* Grass\s+.* Grass\s+.* Grass\s+.* Dirt/,0)
+for(const invalid of [{size:0},{origin:[1,0,0]},{paint:['Dirt']},{snow:[]},{heights:Array(625).fill(1)},{paint:Array(625).fill('/Game/Bad')}]){
+ check(file({...island,landscape:{...landscape,...invalid}}),/landscape|landing/)
+}
+console.log('PASS ground plan, slopes, surfaces and rejection of malformed landscapes')

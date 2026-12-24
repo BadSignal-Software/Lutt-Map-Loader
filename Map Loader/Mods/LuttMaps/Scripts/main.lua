@@ -188,6 +188,7 @@ local function mount(menu)
         tile(.215,.795,.18,.06,navy,"Page "..math.ceil(selected/5).." of "..math.ceil(#items/5),15,mint)
         if start+5<=#items then tile(.416,.795,.105,.06,blue,"Next",15,cream,function()choose(start+5)end) end
     end
+    tile(.544,.798,.355,.046,navy,"BadSignal Software",13,mint)
     tile(.1,.863,.8,.042,navy,notice~="" and notice or "Local library   •   Campaign saves are untouched",14,cream)
     dirty=false
 end
