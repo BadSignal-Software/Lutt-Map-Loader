@@ -37,7 +37,7 @@ local function readMap(id)
         assert(root:lower():match("/win64$") and not root:find('[%%!"^&|<>\r\n]'),"Unsupported install path")
         command='"'..root:gsub("/","\\")..'\\lutt-bridge.exe"'
     end
-    command=command.." plan "..id
+    command=command.." --disable-ue4ss plan "..id
     if root then command='"'..command..'"' end
     local pipe=assert(io.popen(command,"r"))
     local ok,plan=pcall(decode,pipe)

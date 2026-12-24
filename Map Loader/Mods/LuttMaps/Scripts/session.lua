@@ -1,17 +1,29 @@
 -- Runs only in the separate game. Never replace, copy or remove save files.
 local helpers=require("UEHelpers")
 local runtime=require("runtime")
-local continueEvent="BndEvt__W_MainMenu_UI_LUTT_Button_Generic_3_K2Node_ComponentBoundEvent_2_CommonButtonBaseClicked__DelegateSignature"
--- FastTravel expects a map location ID, not the cooked ULevel name.
-local locations={
-    Tutorial_Home="TutHome",Tutorial_Home_Cave="TutHome",Home_Int="TutHome",
-    Suburb01Edit="Suburb01",Suburb01="Suburb01",Suburb02="Suburb02",Suburb03="Suburb03",
-    Suburb04B="Suburb04",Suburb05="Suburb05",Suburb06="Suburb06",
-    Apartment01="Apartment",Downtown01B="Downtown",Hospital_RadioStation="HospitalRadio",
-    Library="LibraryPostOffice",Market02="Market02",Midtown01="Midtown",
-    Park="Park01",Park02="Park02",Park03="Park03",PublicBuildings01="Public",
-    School="School",Tower="Tower",TrainStation="TrainStation"
+-- Direct, non-cinematic rows from LUTT's DT_LevelLoadConfigs. The location
+-- stored in Save_User is a different name from the level and streaming row.
+local routes={
+    Tutorial_Home={"TutHome","TutHome_Default"},
+    Suburb01Edit={"Suburb01","Suburb01_Default"},
+    PublicBuildings0fix={"Public","PublicBuildings01_Default"},
+    Apartment01={"Apartment","Apartment_Default"},
+    Downtown01B={"Downtown","Downtown_Default"},
+    Hospital_RadioStation={"HospitalRadio","HospitalRadio_Default"},
+    Library={"LibraryPostOffice","LibraryPostOffice_Default"},
+    MarketTEST={"Market","Market_Default"},
+    MarketPOSTGAME={"Market","Market_PostGame"},
+    Midtown01={"Midtown","Midtown_Default"},
+    Park={"Park01","Park01_Default"}, Park03={"Park03","Park03_Default"},
+    School={"School","School_Default"}, Tower={"Tower","Tower_Default"},
+    Suburb04B={"Suburb04","Suburb04_Default"},
+    TrainStation={"TrainStation","TrainStation_Default"}
 }
+for _,id in ipairs({"Suburb02","Suburb03","Suburb05","Suburb06"}) do
+    routes[id]={id,id.."_Default"}
+end
+routes.Tutorial_Home_Cave=routes.Tutorial_Home
+routes.Current=routes.Tutorial_Home
 local function valid(o)return o and o:IsValid()end
 local function visible(class)
     local all=FindAllOf(class) or {}
@@ -65,7 +77,8 @@ local function start(id)
     -- The DLL plan is available only after the bridge validates the inherited
     -- low-integrity token and independently reconstructs this exact profile.
     local level,anchor=runtime.load(id)
-    local destination=locations[level]
+    local route=routes[level]
+    local required=level=="Current" and "Tutorial_Home" or level
     local run=os.getenv("LUTT_CUSTOM_RUN")
     local last
     local function report(state)
@@ -73,7 +86,7 @@ local function start(id)
         local f=io.open(os.getenv("LUTT_CUSTOM_DIR").."/session.txt","w")
         if f then f:write(run.." "..state);f:close();last=state end
     end
-    local queued,click,leave,closed,started,entered,travelled=false
+    local queued,click,leave,closed,started,entered=false
     local host,back
     local ticks,ready=0,0
     local saving
@@ -81,7 +94,7 @@ local function start(id)
         local pc=helpers.GetPlayerController()
         if not valid(pc) then leave=true;return end
         helpers.GetKismetSystemLibrary():QuitGame(pc,pc,0,false)
-        if last~="failed" and last~="blocked" then report("done") end
+        if last~="failed" and last~="blocked" and last~="unsupported" then report("done") end
         closed=true
     end
     local function tick(clicked)
@@ -91,26 +104,34 @@ local function start(id)
             if saving<=0 then quit() end
             return
         end
+        ticks=ticks+1
+        assert(runtime.loaded() or ticks<1200,"Level did not load in time")
         local menu=visible("W_MainMenu_C")
         if not started then
-            if not menu or not valid(menu.button_new) or not valid(menu.button_continue) then return end
+            if not menu then return end
             assertProfile(id)
-            assert(destination or level=="Current","Unsupported LUTT location "..level)
-            started=true
+            if not route then report("unsupported");error("No direct playable route for "..level) end
+            local gi=helpers.GetGameInstance()
+            local streamer=FindFirstOf("BP_LevelStreamingManager_C")
+            if not valid(gi) or not valid(gi.CurrentUserSave) or not valid(streamer) then return end
             local mode=os.getenv("LUTT_CUSTOM_MODE")
-            report(mode=="resume" and "resume" or "start")
+            assert(mode=="new" or mode=="resume","Missing profile mode")
             if mode=="resume" then
                 assert(helpers.GetGameplayStatics():DoesSaveGameExist("MasterSaveData",0),"Cannot resume this profile")
-                menu[continueEvent](menu,menu.button_continue)
-            else
-                assert(mode=="new","Missing profile mode")
-                menu:NewGamePromptAnswered(true)
             end
+            -- LUTT already initializes CurrentUserSave at the title screen.
+            -- Don't invoke the story menu handlers, even on resume. They can
+            -- start the opening sequence or redirect to the last street.
+            local user=gi.CurrentUserSave
+            user:MarkHasVisitedLocation(route[1])
+            user.CurrentLocation=route[1]
+            menu:RemoveSelfWidgetFromStack()
+            started=true
+            report(mode=="resume" and "resume" or "start")
+            streamer:ChangeLevelEvent(true,0.1,0.2,FName(route[2]))
             return
         end
-        ticks=ticks+1
         if menu and entered then quit();return end
-        assert(runtime.loaded() or ticks<900,"Level did not load in time")
         if menu then return end
         local pause=visible("Widget_Pause_C")
         if pause then
@@ -138,21 +159,11 @@ local function start(id)
         if not valid(pc) or not valid(pc.Pawn) then return end
         local gi=helpers.GetGameInstance()
         if not valid(gi) or not valid(gi.CurrentUserSave) then return end
+        local path="/Game/Levels/"..required.."."..required..":PersistentLevel"
+        if not valid(StaticFindObject(path)) then ready=0;return end
         entered=true
         ready=ready+1
-        if ready<8 then return end
-        if destination and not runtime.loaded() then
-            local loc=gi.CurrentUserSave.CurrentLocation
-            local current=type(loc)=="string" and loc or loc:ToString()
-            if current~=destination and not (destination=="TutHome" and current=="Home") then
-                if ready>=30 and not travelled then
-                    assertProfile(id)
-                    travelled=true
-                    gi:FastTravel(FName(destination))
-                end
-                return
-            end
-        end
+        if ready<3 then return end
         assertProfile(id)
         runtime.update()
         if runtime.loaded() then report("ready") end
@@ -168,7 +179,7 @@ local function start(id)
                 local ok,err=pcall(tick,pressed)
                 if not ok then
                     print("[LuttMaps] Custom session stopped: "..tostring(err).."\n")
-                    pcall(report,started and "failed" or "blocked")
+                    if last~="unsupported" then pcall(report,started and "failed" or "blocked") end
                     leave=true
                 end
                 queued=false
