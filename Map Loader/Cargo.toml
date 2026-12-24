@@ -1,0 +1,18 @@
+[package]
+name = "lutt-loader"
+version = "2.0.0"
+edition = "2021"
+
+[lib]
+name = "lutt_loader"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "lutt-bridge"
+path = "src/main.rs"
+
+[dependencies]
+luttmap = { path = "../Format" }
+libloading = "0.8"
+anyhow = "1"
+
